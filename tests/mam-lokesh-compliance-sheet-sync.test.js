@@ -194,7 +194,7 @@ test('enriches Mam rows automatically from Employee Master & recalculates on gri
   assert.equal(r0.workingDays + r0.sunAllow + r0.hd, r0.paidDays);
   assert.ok(r0.earnHra > 0 && r0.earnedBonus > 0 && r0.pfEmployer > 0 && r0.esiEmployer > 0);
 
-  // Multi-sheet Excel export includes live formulas across 39-col Full Compliance sheet
+  // Multi-sheet Excel export includes live formulas across 38-col Full Compliance sheet
   const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-10', monthDays: 31 }, { mamFile: 'OCT_MAM.csv' });
   assert.ok(wb.SheetNames.includes('Main Sheet'));
   assert.ok(wb.SheetNames.includes('Category Summary'));
@@ -203,11 +203,11 @@ test('enriches Mam rows automatically from Employee Master & recalculates on gri
   assert.ok(wb.SheetNames.includes('PF & ESIC Summary'));
   assert.ok(wb.SheetNames.includes('Diff & Variance'));
   const mainWs = wb.Sheets['Main Sheet'];
-  assert.ok(mainWs['X2'].f && mainWs['X2'].f.includes('ROUND('), 'Earn Basic cell must contain live Excel formula');
-  assert.ok(mainWs['Y2'].f && mainWs['Y2'].f.includes('ROUND('), 'Earn HRA cell must contain live Excel formula');
-  assert.ok(mainWs['AA2'].f && mainWs['AA2'].f.includes('ROUND('), 'Earned Bonus cell must contain live Excel formula');
-  assert.ok(mainWs['AC2'].f && mainWs['AC2'].f.includes('ROUND('), 'Total Gross cell must contain live Excel formula');
-  assert.ok(mainWs['AJ4'].f && mainWs['AJ4'].f.includes('SUM('), 'Grand Total Net Payable row must contain SUM formula');
+  assert.ok(mainWs['W2'].f && mainWs['W2'].f.includes('ROUND('), 'Earn Basic cell must contain live Excel formula');
+  assert.ok(mainWs['X2'].f && mainWs['X2'].f.includes('ROUND('), 'Earn HRA cell must contain live Excel formula');
+  assert.ok(mainWs['Z2'].f && mainWs['Z2'].f.includes('ROUND('), 'Earned Bonus cell must contain live Excel formula');
+  assert.ok(mainWs['AB2'].f && mainWs['AB2'].f.includes('ROUND('), 'Total Gross cell must contain live Excel formula');
+  assert.ok(mainWs['AI4'].f && mainWs['AI4'].f.includes('SUM('), 'Grand Total Net Payable row must contain SUM formula');
 });
 
 test('server.js & mam-salary.js expose cross-browser compliance sheet sync endpoints and loader wiring', () => {
@@ -508,12 +508,12 @@ test('browser Excel features: Full Screen, Expand Grid, Sort, Undo/Redo, Bulk Ac
 
   // 4. Find & Replace across category
   elements.get('mcsFrField').value = 'category';
-  elements.get('mcsFrFind').value = 'CARD NO.6';
-  elements.get('mcsFrReplace').value = 'CARD NO.9';
+  elements.get('mcsFrFind').value = 'Card no.06';
+  elements.get('mcsFrReplace').value = 'Card no.09';
   elements.get('mcsFrScope').value = 'FILTERED';
   elements.get('mcsFrApplyBtn').onclick();
   sheets = JSON.parse(storageMap.get(studio.STORAGE_SHEETS_KEY));
-  assert.ok(sheets['2026-10'].rows.some(r => r.category === 'CARD NO.9'));
+  assert.ok(sheets['2026-10'].rows.some(r => r.category === 'Card no.09'));
 
   // 5. Sort & Worksheet Tabs
   const headHtml = elements.get('mcsTableHead').innerHTML;
@@ -609,7 +609,7 @@ test('Working-Days OT cap (1-7 wd never 32h OT), Manisha Juneja ₹4,200 PF lock
   // Excel formulas carry LOCK_4200 & MIN(2500,MAX(2100,...)) band cleanly
   const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-10', monthDays: 30 });
   const ws = wb.Sheets['Main Sheet'];
-  assert.ok(ws['AF2'].f && ws['AF2'].f.includes('4200'), 'Manisha Juneja Excel PF formula must lock at 4200');
-  assert.ok(ws['AF3'].f && ws['AF3'].f.includes('MIN(2500,MAX(2100'), 'Office Staff Excel PF formula must enforce 2100-2500 band');
+  assert.ok(ws['AE2'].f && ws['AE2'].f.includes('4200'), 'Manisha Juneja Excel PF formula must lock at 4200');
+  assert.ok(ws['AE3'].f && ws['AE3'].f.includes('MIN(2500,MAX(2100'), 'Office Staff Excel PF formula must enforce 2100-2500 band');
 });
 

@@ -68,24 +68,24 @@ test('Card shift rule: Employee in Master Card 01 placed under C7/Card 7 in Mam 
 
   assert.equal(rows.length, 3);
   assert.equal(rows[0].empId, '00101');
-  assert.equal(rows[0].category, 'CARD NO.7', '00101 in C7 must directly become CARD NO.7 instead of old CARD NO. 1');
-  assert.equal(rows[0].cardShiftedFrom, 'CARD NO. 1');
+  assert.equal(rows[0].category, 'Card no.07', '00101 in C7 must directly become Card no.07 instead of old Card no.01');
+  assert.equal(rows[0].cardShiftedFrom, 'Card no.01');
   assert.equal(rows[0].mamCategoryLocked, true);
 
   assert.equal(rows[1].empId, '00202');
-  assert.equal(rows[1].category, 'CARD NO.7');
-  assert.equal(rows[1].cardShiftedFrom, '', 'Existing CARD NO.7 employee has no card shift');
+  assert.equal(rows[1].category, 'Card no.07');
+  assert.equal(rows[1].cardShiftedFrom, '', 'Existing Card no.07 employee has no card shift');
 
   assert.equal(rows[2].empId, '00303');
-  assert.equal(rows[2].category, 'CARD NO.7', '00303 under Card 7 must shift directly from CARD NO 01 to CARD NO.7');
-  assert.equal(rows[2].cardShiftedFrom, 'CARD NO 01');
+  assert.equal(rows[2].category, 'Card no.07', '00303 under Card 7 must shift directly from Card no.01 to Card no.07');
+  assert.equal(rows[2].cardShiftedFrom, 'Card no.01');
 
   // Case 2: Explicit Card column in flat CSV
   const csvFlat = 'Code,Name,Card,Total\n101,Rakesh Verma,C7,20000\n';
   const flatMam = studio.parseMamMatrix(studio.parseCsvText(csvFlat), 'Sheet1', 'OCT_MAM.csv');
   const flatRows = studio.generateComplianceRows(flatMam, master, { settings: { month: '2026-10', monthDays: 31 } });
-  assert.equal(flatRows[0].category, 'CARD NO.7');
-  assert.equal(flatRows[0].cardShiftedFrom, 'CARD NO. 1');
+  assert.equal(flatRows[0].category, 'Card no.07');
+  assert.equal(flatRows[0].cardShiftedFrom, 'Card no.01');
 });
 
 test('Last month PF & ESIC deduction rules apply accurately while absent/left & 0-day employees get strictly ₹0', () => {
@@ -283,7 +283,7 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
 
   const r101 = octSheet.rows.find(r => r.empId === '00101');
   const r102 = octSheet.rows.find(r => r.empId === '00102');
-  assert.equal(r101.category, 'CARD NO.7', '00101 shifted directly from CARD NO. 1 to CARD NO.7');
+  assert.equal(r101.category, 'Card no.07', '00101 shifted directly from Card no.01 to Card no.07');
   assert.equal(r101.pfEmployee, 1800, 'Auto-applied September CAP_15000 rule to 00101');
   assert.equal(r102.pfEmployee, 0, 'Auto-applied September NONE rule to 00102');
   assert.equal(octSheet.lastMonthAudit.skippedAbsentCount, 1);
@@ -293,7 +293,7 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
   elements.get('mcsSyncMasterBtn').onclick();
   const afterMasterSync = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-10'];
   const r101After = afterMasterSync.rows.find(r => r.empId === '00101');
-  assert.equal(r101After.category, 'CARD NO.7', 'Sync Master must preserve Mam shifted CARD NO.7');
+  assert.equal(r101After.category, 'Card no.07', 'Sync Master must preserve Mam shifted Card no.07');
 
   // Verify styled Excel Download produces rich OOXML workbook readable by XLSX with cellStyles
   elements.get('mcsDownloadBtn').onclick();
@@ -304,14 +304,14 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
   const parsedWb = XLSX.read(xlsxBytes, { type: 'array', cellStyles: true });
   assert.ok(parsedWb.SheetNames.includes('Main Sheet'));
   assert.ok(parsedWb.SheetNames.includes('Last Month & Card Audit'));
-  assert.ok(parsedWb.SheetNames.includes('CARD NO.7'));
-  assert.ok(parsedWb.SheetNames.includes('CARD NO.2'));
+  assert.ok(parsedWb.SheetNames.includes('Card no.07'));
+  assert.ok(parsedWb.SheetNames.includes('Card no.02'));
 
   const wsMain = parsedWb.Sheets['Main Sheet'];
   assert.equal(wsMain['A1'].s.fgColor.rgb, '1E3A8A', 'Header row must have Navy #1E3A8A fill');
   assert.equal(wsMain['C4'].s.fgColor.rgb, 'DBEAFE', 'Grand Total row must have Ice Blue #DBEAFE fill');
-  assert.equal(wsMain['AJ2'].s.fgColor.rgb, 'ECFDF5', 'Net Payable cell must have Mint Green #ECFDF5 highlight');
-  assert.equal(wsMain['AF2'].s.fgColor.rgb, 'FFF7ED', 'PF deduction cell must have Soft Amber #FFF7ED highlight');
+  assert.equal(wsMain['AI2'].s.fgColor.rgb, 'ECFDF5', 'Net Payable cell must have Mint Green #ECFDF5 highlight');
+  assert.equal(wsMain['AE2'].s.fgColor.rgb, 'FFF7ED', 'PF deduction cell must have Soft Amber #FFF7ED highlight');
 
   // Verify Download Form modal opens and downloads customized Excel with banner enabled
   elements.get('mcsDownloadFormBtn').onclick();
@@ -327,7 +327,44 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
   const afterLastMonthBtn = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-10'];
   assert.equal(afterLastMonthBtn.rows.length, 2);
   assert.equal(afterLastMonthBtn.rows[0].pfEmployee, 1800);
-  assert.ok(wsMain['X2'].f && wsMain['X2'].f.includes('ROUND('), 'Live Earn Basic formula preserved after styling');
-  assert.ok(wsMain['Y2'].f && wsMain['Y2'].f.includes('ROUND('), 'Live Earn HRA formula preserved after styling');
-  assert.ok(wsMain['AJ4'].f && wsMain['AJ4'].f.includes('SUM('), 'Grand Total Net Payable SUM formula preserved after styling');
+  assert.ok(wsMain['W2'].f && wsMain['W2'].f.includes('ROUND('), 'Live Earn Basic formula preserved after styling');
+  assert.ok(wsMain['X2'].f && wsMain['X2'].f.includes('ROUND('), 'Live Earn HRA formula preserved after styling');
+  assert.ok(wsMain['AI4'].f && wsMain['AI4'].f.includes('SUM('), 'Grand Total Net Payable SUM formula preserved after styling');
+});
+
+test('Screenshot Mam sheet (CARD NO 01 | EMP NAME | EMP AMOUNT): shifts Master Card 07 -> Card no.01, single Category col, zero duplicate Card filter, 1:1 Card headcount', () => {
+  const master = [
+    { emp_id: '26527', name: 'AJAY', cat1: 'CARD NO 07', cat2: 'CARD NO 07', basic: 26522, hra: 3978, gross: 30500 },
+    { emp_id: '26645', name: 'BIJAY MONDAL', cat1: 'CARD NO .01', cat2: 'CARD 1', basic: 18000, hra: 2700, gross: 20700 },
+    { emp_id: '26606', name: 'UMESH SINGH', cat1: 'CARD - 01', cat2: 'CARD - 01', basic: 16000, hra: 2400, gross: 18400 }
+  ];
+  const mamMatrix = [
+    ['CARD NO 01', 'EMP NAME', 'EMP AMOUNT'],
+    ['26527', 'AJAY', 3347],
+    ['26645', 'BIJAY MONDAL', 19957],
+    ['TEMP-0050', 'Shrawan', 1510],
+    ['26606', 'UMESH SINGH', 17720]
+  ];
+  const parsed = studio.parseMamMatrix(mamMatrix, 'Sheet1', 'MAM_CARD_01.xlsx');
+  assert.equal(parsed.length, 4);
+  assert.ok(parsed.every(r => r.category === 'Card no.01' && r.hasExplicitCategory));
+  const rows = studio.generateComplianceRows(parsed, master, { settings: { month: '2026-11', monthDays: 30 } });
+  assert.equal(rows.length, 4);
+  const ajay = rows.find(r => r.empId === '26527');
+  assert.equal(ajay.category, 'Card no.01');
+  assert.equal(ajay.cardShiftedFrom, 'Card no.07');
+  assert.equal(ajay.mamCategoryLocked, true);
+  assert.deepEqual([...new Set(rows.map(r => r.category))], ['Card no.01']);
+  const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-11', monthDays: 30 }, { mamFile: 'MAM_CARD_01.xlsx' });
+  const mainAoa = XLSX.utils.sheet_to_json(wb.Sheets['Main Sheet'], { header: 1 });
+  assert.equal(mainAoa[0].length, 38);
+  assert.equal(mainAoa[0].filter(h => /cat/i.test(h)).length, 1);
+  assert.equal(mainAoa[0].indexOf('Category'), 11);
+  const catVals = [...new Set(mainAoa.slice(1, 5).map(r => r[11]))];
+  assert.deepEqual(catVals, ['Card no.01']);
+  const sumAoa = XLSX.utils.sheet_to_json(wb.Sheets['Category Summary'], { header: 1 });
+  assert.equal(sumAoa.length, 3);
+  assert.equal(sumAoa[1][1], 'Card no.01');
+  assert.equal(sumAoa[1][2], 4);
+  assert.ok(wb.SheetNames.includes('Card no.01'));
 });

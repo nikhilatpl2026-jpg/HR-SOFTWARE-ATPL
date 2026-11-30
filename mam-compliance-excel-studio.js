@@ -15,7 +15,7 @@
 
   const MAIN_HEADERS = [
     'S.No.', 'Employee ID', 'Name of employee', 'Fathers Name', 'D.O.B', 'D-O-J',
-    'PF NO', 'ESI NO', 'Gender', 'Department', 'Designation', 'Catgrory 01', 'Catgrory 02',
+    'PF NO', 'ESI NO', 'Gender', 'Department', 'Designation', 'Category',
     'Basic', 'HRA', 'Gross Total Salary', 'Month Of Days', 'Working Days', 'Sun Allow', 'HD',
     'Absent', 'Paid Days', 'Over Time Hours', 'Earn Basic', 'Earn HRA', 'Gross Earned Salary',
     'Earned Bonus 8.33%', 'OT Amount', 'Total Gross salary', 'Manual Amount', 'Diff. Amount',
@@ -25,7 +25,7 @@
 
   const COMPACT_HEADERS = [
     'S.No.', 'Employee ID', 'Name of employee', 'Fathers Name', 'PF NO', 'ESI NO',
-    'Gender', 'Catgrory 02', 'Basic', 'Gross Total Salary', 'Month Of Days', 'Absent',
+    'Gender', 'Category', 'Basic', 'Gross Total Salary', 'Month Of Days', 'Absent',
     'Paid Days', 'Over Time Hours', 'Earn Basic', 'Gross Earned Salary',
     'Total Gross salary', 'Manual Amount', 'Diff. Amount', 'PF@12%', 'ESIC @0.75%',
     'Advance Deduction', 'Total Deduction', 'Net Payable', 'Remarks'
@@ -169,11 +169,11 @@
   const CODE_HEADERS = ['code', 'emp code', 'employee code', 'employee id', 'emp id', 'id', 'card no', 'ecode', 'e code', 'staff code', 'worker code'];
   const GENERIC_NAME_HEADERS = ['name', 'emp name', 'employee name', 'name of employee', 'employee', 'worker name'];
   const NAME_HEADERS = GENERIC_NAME_HEADERS.concat(['staff name']);
-  const CATEGORY_HEADERS = ['category', 'category 02', 'catgrory 02', 'category 01', 'catgrory 01', 'card', 'card no', 'card number', 'dept', 'department', 'group'];
-  const AMOUNT_HEADERS = ['manual amount', 'manual amt', 'mam amount', 'mam amt', 'total manual amount', 'mam total', 'amount', 'total', 'total amount', 'salary', 'salary amount', 'net payable', 'payment', 'net amount'];
+  const CATEGORY_HEADERS = ['work location', 'category', 'category 02', 'catgrory 02', 'category 01', 'catgrory 01', 'card', 'card no', 'card number', 'location', 'section', 'dept', 'department', 'group'];
+  const AMOUNT_HEADERS = ['manual amount', 'manual amt', 'mam amount', 'mam amt', 'total manual amount', 'mam total', 'emp amount', 'employee amount', 'emp amt', 'employee amt', 'worker amount', 'staff amount', 'amount', 'total', 'total amount', 'salary', 'salary amount', 'net payable', 'payment', 'net amount'];
 
   function parseCardNumber(val) {
-    const raw = text(val);
+    const raw = text(val).replace(/['"`]+/g, ' ').replace(/\s+/g, ' ').trim();
     if (!raw) return '';
     let m = raw.match(/^(?:new\s*)?card(?:\s*no\.?)?[-\s.]*0*(\d{1,3})(?:\b|\s|$)/i);
     if (m) return String(Number(m[1]));
@@ -184,39 +184,30 @@
     return '';
   }
 
+  function formatStandardCard(cn) {
+    const n = Number(cn);
+    if (!Number.isFinite(n) || n <= 0) return '';
+    return 'Card no.' + String(Math.floor(n)).padStart(2, '0');
+  }
+
   function buildMasterCardMap(employees) {
-    const counts = {};
     const display = {};
     (employees || []).forEach(e => {
       if (!e) return;
       [e.cat2, e.cat1].forEach(raw => {
-        const c = text(raw).toUpperCase();
-        const cn = parseCardNumber(c);
-        if (!cn) return;
-        counts[cn] = counts[cn] || {};
-        counts[cn][c] = (counts[cn][c] || 0) + 1;
+        const cn = parseCardNumber(raw);
+        if (cn && !display[cn]) display[cn] = formatStandardCard(cn);
       });
-    });
-    Object.keys(counts).forEach(cn => {
-      const variants = Object.keys(counts[cn]).sort((a, b) => {
-        // Prefer clean Card formats like "CARD NO.7" over extra suffix if counts tie, else most common
-        const diff = (counts[cn][b] || 0) - (counts[cn][a] || 0);
-        if (diff !== 0) return diff;
-        return a.length - b.length;
-      });
-      if (variants.length) display[cn] = variants[0];
     });
     return display;
   }
 
-  function canonicalizeCardCategory(rawCat, masterCardMap) {
-    const raw = text(rawCat).toUpperCase();
-    if (!raw) return '';
-    const cn = parseCardNumber(raw);
-    if (!cn) return raw;
-    if (masterCardMap && masterCardMap[cn]) return masterCardMap[cn];
-    if (/^(?:NEW\s*)?CARD/i.test(raw)) return raw;
-    return 'CARD NO.' + cn;
+  function canonicalizeCardCategory(rawCat) {
+    const cleaned = text(rawCat).replace(/\s*\/\s*/g, '/').replace(/\s+/g, ' ').trim();
+    if (!cleaned) return '';
+    const cn = parseCardNumber(cleaned);
+    if (cn) return formatStandardCard(cn);
+    return cleaned.toUpperCase();
   }
 
   function findPriorityHeaderIndex(normHeaders, priorityList, excludeIdx) {
@@ -287,10 +278,18 @@
       } catch (_) {}
     }
     if (!parsedCandidates.length) return null;
+    const nonSecondary = parsedCandidates.filter(c => !c.secondary);
+    const cardTabs = nonSecondary.filter(c => !!parseCardNumber(c.name));
+    const nonCardTabs = nonSecondary.filter(c => !parseCardNumber(c.name));
+    if (cardTabs.length >= 2 && nonCardTabs.length === 0) {
+      const combined = [];
+      cardTabs.forEach(t => t.rows.forEach(r => combined.push(r)));
+      return { name: cardTabs.map(t => t.name).join(' + '), rows: combined, secondary: false };
+    }
     const primaryLarge = parsedCandidates.filter(c => !c.secondary && c.rows.length >= 10);
     const pool = primaryLarge.length
       ? primaryLarge
-      : (parsedCandidates.some(c => !c.secondary) ? parsedCandidates.filter(c => !c.secondary) : parsedCandidates);
+      : (nonSecondary.length ? nonSecondary : parsedCandidates);
     let best = pool[0];
     for (let i = 1; i < pool.length; i++) {
       if (pool[i].rows.length > best.rows.length) best = pool[i];
@@ -302,25 +301,45 @@
     rows = Array.isArray(rows) ? rows : [];
     const sheet = text(sheetName) || 'Sheet1';
     const file = text(fileName) || 'Mam_Sheet';
+    const SNO_TOP_HEADERS = ['s no', 'sr no', 'sl no', 'sno', 'srno'];
     let ci = -1, ni = -1, ai = -1, catIdx = -1;
     let currentCategory = sheet;
+    let hasExplicitSectionHeader = false;
     let sectionHeaderCount = 0;
     let firstHeaderIdx = -1;
 
     for (let i = 0; i < Math.min(40, rows.length); i++) {
       const r = rows[i] || [];
       const h = r.map(norm);
-      const foundC = h.findIndex(x => CODE_HEADERS.includes(x));
-      const foundA = findPriorityHeaderIndex(h, AMOUNT_HEADERS, foundC);
+      let foundC = h.findIndex(x => CODE_HEADERS.includes(x));
+      let foundA = findPriorityHeaderIndex(h, AMOUNT_HEADERS, foundC);
+      const foundN = h.findIndex((x, idx) => idx !== foundC && idx !== foundA && GENERIC_NAME_HEADERS.includes(x));
+
+      // Support section/Card-in-Code-column headers like ["CARD NO 01", "EMP NAME", "EMP AMOUNT"]
+      let sectionInCodeCol = '';
+      if (foundC < 0 && foundN >= 0 && foundA >= 0) {
+        for (let c = 0; c < r.length; c++) {
+          if (c === foundN || c === foundA) continue;
+          const cellTxt = text(r[c]);
+          const nCell = norm(cellTxt);
+          if (cellTxt && !SNO_TOP_HEADERS.includes(nCell) && !CATEGORY_HEADERS.includes(nCell)) {
+            foundC = c;
+            sectionInCodeCol = cellTxt;
+            break;
+          }
+        }
+      }
+
       if (foundC >= 0 && foundA >= 0) {
         ci = foundC;
         ai = foundA;
         sectionHeaderCount = 1;
-        const foundN = h.findIndex((x, idx) => idx !== ci && idx !== ai && GENERIC_NAME_HEADERS.includes(x));
+        if (sectionInCodeCol) {
+          currentCategory = canonicalizeCardCategory(sectionInCodeCol);
+          hasExplicitSectionHeader = true;
+        }
         if (foundN >= 0) {
           ni = foundN;
-          const foundCat = h.findIndex((x, idx) => idx !== ci && idx !== ni && idx !== ai && CATEGORY_HEADERS.includes(x));
-          if (foundCat >= 0) catIdx = foundCat;
         } else {
           // Pick middle non-empty column between ci and ai, or next column (grouped Mam format: Code | Card No.6 | Total or Code | Staff Name | Total)
           for (let c = 0; c < r.length; c++) {
@@ -329,10 +348,14 @@
           if (ni < 0) ni = ci + 1;
           const headerNameTxt = text(r[ni]);
           if (headerNameTxt && !GENERIC_NAME_HEADERS.includes(norm(headerNameTxt))) {
-            currentCategory = headerNameTxt;
+            currentCategory = canonicalizeCardCategory(headerNameTxt);
+            if (!NAME_HEADERS.includes(norm(headerNameTxt))) hasExplicitSectionHeader = true;
           }
-          const foundCat = h.findIndex((x, idx) => idx !== ci && idx !== ni && idx !== ai && CATEGORY_HEADERS.includes(x));
-          if (foundCat >= 0) catIdx = foundCat;
+        }
+        for (let pIdx = 0; pIdx < CATEGORY_HEADERS.length; pIdx++) {
+          const alias = CATEGORY_HEADERS[pIdx];
+          const foundCat = h.findIndex((x, colIdx) => colIdx !== ci && colIdx !== ni && colIdx !== ai && x === alias);
+          if (foundCat >= 0) { catIdx = foundCat; break; }
         }
         firstHeaderIdx = i;
         break;
@@ -371,13 +394,27 @@
       const nName = norm(rawName);
       const colCat = catIdx >= 0 ? text(a[catIdx]) : '';
 
-      // Grouped section header row e.g. ['Code', 'Card-9', 'Total'] or ['Code', 'C7', 'Total'] or ['Code', 'Staff Name', '']
-      if (CODE_HEADERS.includes(nCode)) {
+      // Grouped section header row e.g. ['Code', 'Card-9', 'Total'], ['CARD NO 02', 'EMP NAME', 'EMP AMOUNT'], or ['', 'CARD NO 02', '']
+      const codeIsCardHeader = !!parseCardNumber(rawCode) && !TOTAL_LABEL_RE.test(rawCode) && !ANY_TOTAL_SUFFIX_RE.test(rawCode);
+      const rowHasHeaderKeywords = GENERIC_NAME_HEADERS.includes(nName) || AMOUNT_HEADERS.includes(norm(rawAmt));
+      if (CODE_HEADERS.includes(nCode) || (codeIsCardHeader && (rowHasHeaderKeywords || num(rawAmt) === null))) {
         sectionHeaderCount++;
         const secH = a.map(norm);
         const secAmtIdx = findPriorityHeaderIndex(secH, AMOUNT_HEADERS, ci);
         if (secAmtIdx >= 0) ai = secAmtIdx;
-        if (rawName && !GENERIC_NAME_HEADERS.includes(nName)) currentCategory = rawName;
+        if (codeIsCardHeader) {
+          currentCategory = canonicalizeCardCategory(rawCode);
+          hasExplicitSectionHeader = true;
+        } else if (rawName && !GENERIC_NAME_HEADERS.includes(nName)) {
+          currentCategory = canonicalizeCardCategory(rawName);
+          if (!NAME_HEADERS.includes(nName)) hasExplicitSectionHeader = true;
+        }
+        continue;
+      }
+      if (!rawCode && num(rawAmt) === null && parseCardNumber(rawName) && !TOTAL_LABEL_RE.test(rawName) && !ANY_TOTAL_SUFFIX_RE.test(rawName)) {
+        sectionHeaderCount++;
+        currentCategory = canonicalizeCardCategory(rawName);
+        hasExplicitSectionHeader = true;
         continue;
       }
 
@@ -427,9 +464,10 @@
 
       if (amt === null && !rawCode) continue;
 
-      const resolvedCat = colCat || currentCategory || sheet;
-      const isCardSection = !!parseCardNumber(resolvedCat);
-      const explicitFromSheet = !!(colCat || isCardSection || (sectionHeaderCount > 1 && !NAME_HEADERS.includes(norm(resolvedCat))));
+      const rawResolvedCat = colCat || currentCategory || sheet;
+      const resolvedCat = canonicalizeCardCategory(rawResolvedCat);
+      const isCardSection = !!parseCardNumber(rawResolvedCat);
+      const explicitFromSheet = !!(colCat || isCardSection || hasExplicitSectionHeader || (sectionHeaderCount > 1 && !NAME_HEADERS.includes(norm(rawResolvedCat))));
       const manualAmt = amt === null ? 0 : round2(amt);
       runningSum += manualAmt;
 
@@ -472,7 +510,7 @@
       pfNo: col('pf no', 'pf number', 'uan'),
       esiNo: col('esi no', 'esic no', 'ip no'),
       gender: col('gender', 'sex'),
-      cat: col('catgrory 02', 'category 02', 'catgrory 01', 'category 01', 'category'),
+      cat: col('category', 'work location', 'location', 'catgrory 02', 'category 02', 'catgrory 01', 'category 01'),
       basic: col('basic', 'basic salary'),
       gross: col('gross total salary', 'gross salary', 'gross'),
       monthDays: col('month of days', 'month days'),
@@ -1077,14 +1115,14 @@
       const pfNo = text(emp && (emp.pf_no || emp.pfNo)) || text(prof && prof.pfNo) || 'NA';
       const esiNo = text(emp && (emp.esi_no || emp.esiNo)) || text(prof && prof.esiNo) || 'NA';
 
-      // Card shift rule: If Mam sheet places employee under an explicit Card / section (e.g. C7 / Card No.7),
-      // shift employee directly to that Card instead of forcing Employee Master's old Card (e.g. CARD NO. 1).
-      const masterCatRaw = text(emp && (emp.cat2 || emp.cat1)).toUpperCase();
-      const profCatRaw = text(prof && prof.category).toUpperCase();
+      // Card shift rule: If Mam sheet places employee under an explicit Card / Work Location (e.g. CARD NO 01 / C7),
+      // shift employee directly to standardized "Card no.01" / Mam location instead of forcing Master's old Card.
+      const masterCatNorm = canonicalizeCardCategory(text(emp && (emp.cat2 || emp.cat1)));
+      const profCatNorm = canonicalizeCardCategory(text(prof && prof.category));
       const mamCatRaw = text(m.category);
       const mamCardNum = parseCardNumber(mamCatRaw);
-      const mamCatNormalized = canonicalizeCardCategory(mamCatRaw, masterCardMap);
-      const mamExplicitCard = !!(mamCatRaw && (m.hasExplicitCategory || mamCardNum));
+      const mamCatNormalized = canonicalizeCardCategory(mamCatRaw);
+      const mamExplicitCard = !!(mamCatNormalized && (m.hasExplicitCategory || mamCardNum));
 
       let category = '';
       let mamCategoryLocked = false;
@@ -1092,16 +1130,16 @@
       if (mamExplicitCard && mamCatNormalized) {
         category = mamCatNormalized;
         mamCategoryLocked = true;
-        if (masterCatRaw && canonicalizeCardCategory(masterCatRaw, masterCardMap) !== category) {
-          cardShiftedFrom = masterCatRaw;
+        if (masterCatNorm && masterCatNorm !== category) {
+          cardShiftedFrom = masterCatNorm;
         }
       } else {
-        category = masterCatRaw || profCatRaw || mamCatNormalized || 'OTHER';
+        category = masterCatNorm || profCatNorm || mamCatNormalized || 'OTHER';
       }
 
       const designation = text(emp && (emp.desig || emp.designation)) || '';
       const department = text(emp && (emp.dept || emp.department)) || '';
-      const cat1 = text(emp && emp.cat1) || department || category.toUpperCase();
+      const cat1 = category;
       const father = text(emp && (emp.father || emp.fathers_name)) || text(prof && prof.father) || '';
       const gender = text(emp && emp.gender) || text(prof && prof.gender) || '';
       const dob = text(emp && emp.dob) || '';
@@ -1127,8 +1165,8 @@
         gender,
         department,
         designation,
-        cat1: cat1.toUpperCase(),
-        category: category.toUpperCase(),
+        cat1: cat1,
+        category: category,
         mamCategory: mamCatRaw,
         mamCategoryLocked,
         cardShiftedFrom,
@@ -1308,7 +1346,8 @@
       workingDays, sunAllow, hd, paidDays, overtimeHours: otHours,
       absent: Math.max(0, round2(monthDays - paidDays)),
       earnBasic, earnHra, grossEarned, earnedBonus, otAmount,
-      cat1: text(r.cat1) || text(r.department) || text(r.category)
+      category: canonicalizeCardCategory(r.category) || 'OTHER',
+      cat1: canonicalizeCardCategory(r.category) || text(r.cat1) || text(r.department) || 'OTHER'
     });
   }
 
@@ -1424,86 +1463,86 @@
           : { t: 'n', v: Number(val) || 0, z: '#,##0' };
       };
 
-      // P: Gross Total Salary = Basic (N) + HRA (O)
-      setFormula('P', `N${xlRow}+O${xlRow}`, r.gross);
-      // V: Paid Days = MIN(MonthOfDays Q, WorkingDays R + SunAllow S + HD T)
-      setFormula('V', `MIN(Q${xlRow},R${xlRow}+S${xlRow}+T${xlRow})`, r.paidDays);
-      // U: Absent = MAX(0, MonthOfDays Q - PaidDays V)
-      setFormula('U', `MAX(0,Q${xlRow}-V${xlRow})`, r.absent);
-      // X: Earn Basic = IF(V>0, ROUND(N*V/Q, 0), 0)
-      setFormula('X', `IF(V${xlRow}>0,ROUND(N${xlRow}*V${xlRow}/Q${xlRow},0),0)`, r.earnBasic);
-      // Y: Earn HRA = IF(V>0, ROUND(O*V/Q, 0), 0)
-      setFormula('Y', `IF(V${xlRow}>0,ROUND(O${xlRow}*V${xlRow}/Q${xlRow},0),0)`, r.earnHra);
-      // Z: Gross Earned Salary = Earn Basic (X) + Earn HRA (Y)
-      setFormula('Z', `X${xlRow}+Y${xlRow}`, r.grossEarned);
+      // O: Gross Total Salary = Basic (M) + HRA (N)
+      setFormula('O', `M${xlRow}+N${xlRow}`, r.gross);
+      // U: Paid Days = MIN(MonthOfDays P, WorkingDays Q + SunAllow R + HD S)
+      setFormula('U', `MIN(P${xlRow},Q${xlRow}+R${xlRow}+S${xlRow})`, r.paidDays);
+      // T: Absent = MAX(0, MonthOfDays P - PaidDays U)
+      setFormula('T', `MAX(0,P${xlRow}-U${xlRow})`, r.absent);
+      // W: Earn Basic = IF(U>0, ROUND(M*U/P, 0), 0)
+      setFormula('W', `IF(U${xlRow}>0,ROUND(M${xlRow}*U${xlRow}/P${xlRow},0),0)`, r.earnBasic);
+      // X: Earn HRA = IF(U>0, ROUND(N*U/P, 0), 0)
+      setFormula('X', `IF(U${xlRow}>0,ROUND(N${xlRow}*U${xlRow}/P${xlRow},0),0)`, r.earnHra);
+      // Y: Gross Earned Salary = Earn Basic (W) + Earn HRA (X)
+      setFormula('Y', `W${xlRow}+X${xlRow}`, r.grossEarned);
 
-      // AA: Earned Bonus 8.33%
+      // Z: Earned Bonus 8.33%
       if (bonusFactor > 0) {
-        setFormula('AA', `IF(V${xlRow}>0,ROUND(X${xlRow}*${bonusFactor},0),0)`, r.earnedBonus);
+        setFormula('Z', `IF(U${xlRow}>0,ROUND(W${xlRow}*${bonusFactor},0),0)`, r.earnedBonus);
       } else if (grossBonusFactor > 0) {
-        setFormula('AA', `IF(V${xlRow}>0,ROUND(Z${xlRow}*${grossBonusFactor},0),0)`, r.earnedBonus);
+        setFormula('Z', `IF(U${xlRow}>0,ROUND(Y${xlRow}*${grossBonusFactor},0),0)`, r.earnedBonus);
       } else {
-        setFormula('AA', '0', 0);
+        setFormula('Z', '0', 0);
       }
 
-      // AB: OT Amount = IF(V>0, ROUND((P/otDiv)*W, 0), 0)
-      setFormula('AB', otDiv > 0 ? `IF(V${xlRow}>0,ROUND((P${xlRow}/${otDiv})*W${xlRow},0),0)` : '0', r.otAmount);
+      // AA: OT Amount = IF(U>0, ROUND((O/otDiv)*V, 0), 0)
+      setFormula('AA', otDiv > 0 ? `IF(U${xlRow}>0,ROUND((O${xlRow}/${otDiv})*V${xlRow},0),0)` : '0', r.otAmount);
 
-      // AC: Total Gross salary = IF(OR(V<=0,P<=0),0,ROUND(Z+AA+AB,0))
-      setFormula('AC', `IF(OR(V${xlRow}<=0,P${xlRow}<=0),0,ROUND(Z${xlRow}+AA${xlRow}+AB${xlRow},0))`, r.totalGross);
+      // AB: Total Gross salary = IF(OR(U<=0,O<=0),0,ROUND(Y+Z+AA,0))
+      setFormula('AB', `IF(OR(U${xlRow}<=0,O${xlRow}<=0),0,ROUND(Y${xlRow}+Z${xlRow}+AA${xlRow},0))`, r.totalGross);
 
-      // AE: Diff. Amount = Manual Amount (AD) - Total Gross (AC)
-      setFormula('AE', s.clampNegativeDiff ? `MAX(0,AD${xlRow}-AC${xlRow})` : `(AD${xlRow}-AC${xlRow})`, r.diffAmount);
+      // AD: Diff. Amount = Manual Amount (AC) - Total Gross (AB)
+      setFormula('AD', s.clampNegativeDiff ? `MAX(0,AC${xlRow}-AB${xlRow})` : `(AC${xlRow}-AB${xlRow})`, r.diffAmount);
 
-      // AF: PF@12% & AK: PF@13% (Employer)
+      // AE: PF@12% & AJ: PF@13% (Employer)
       const hasPf = validId(r.pfNo);
       let effPfMode = r.pfMode && r.pfMode !== 'AUTO' ? r.pfMode : (hasPf ? s.pfDefaultMode : 'NONE');
       if (isOfficeStaffRow(r) && (!r.pfMode || r.pfMode === 'AUTO') && effPfMode === 'CAP_15000') {
         effPfMode = 'FULL_12';
       }
       if (effPfMode === 'NONE' || !hasPf || r.paidDays <= 0 || r.earnBasic <= 0 || r.gross <= 0) {
-        setFormula('AF', '0', 0);
-        setFormula('AK', '0', 0);
+        setFormula('AE', '0', 0);
+        setFormula('AJ', '0', 0);
       } else if (effPfMode === 'LOCK_4200') {
-        setFormula('AF', `IF(V${xlRow}<=0,0,4200)`, 4200);
-        setFormula('AK', `IF(V${xlRow}<=0,0,${round0(35000 * s.pfEmployerRate)})`, r.pfEmployer);
+        setFormula('AE', `IF(U${xlRow}<=0,0,4200)`, 4200);
+        setFormula('AJ', `IF(U${xlRow}<=0,0,${round0(35000 * s.pfEmployerRate)})`, r.pfEmployer);
       } else {
         const wageExpr = effPfMode === 'CAP_15000'
-          ? `MIN(${s.pfCap || 15000},X${xlRow})`
-          : (effPfMode === 'GROSS_12' ? `AC${xlRow}` : `X${xlRow}`);
+          ? `MIN(${s.pfCap || 15000},W${xlRow})`
+          : (effPfMode === 'GROSS_12' ? `AB${xlRow}` : `W${xlRow}`);
         const rawEmpF = `ROUND(${wageExpr}*${s.pfRate},0)`;
         const rawErF = `ROUND(${wageExpr}*${s.pfEmployerRate},0)`;
         if (r.pfBandLower > 0 && r.pfBandUpper >= r.pfBandLower && s.officeStaffPfGuard !== false && isOfficeStaffRow(r)) {
           const erLow = s.pfRate > 0 ? round0((r.pfBandLower / s.pfRate) * s.pfEmployerRate) : 0;
           const erHigh = s.pfRate > 0 ? round0((r.pfBandUpper / s.pfRate) * s.pfEmployerRate) : 0;
-          setFormula('AF', `IF(V${xlRow}<=0,0,MIN(${r.pfBandUpper},MAX(${r.pfBandLower},${rawEmpF})))`, r.pfEmployee);
-          setFormula('AK', `IF(V${xlRow}<=0,0,MIN(${erHigh},MAX(${erLow},${rawErF})))`, r.pfEmployer);
+          setFormula('AE', `IF(U${xlRow}<=0,0,MIN(${r.pfBandUpper},MAX(${r.pfBandLower},${rawEmpF})))`, r.pfEmployee);
+          setFormula('AJ', `IF(U${xlRow}<=0,0,MIN(${erHigh},MAX(${erLow},${rawErF})))`, r.pfEmployer);
         } else {
-          setFormula('AF', `IF(V${xlRow}<=0,0,${rawEmpF})`, r.pfEmployee);
-          setFormula('AK', `IF(V${xlRow}<=0,0,${rawErF})`, r.pfEmployer);
+          setFormula('AE', `IF(U${xlRow}<=0,0,${rawEmpF})`, r.pfEmployee);
+          setFormula('AJ', `IF(U${xlRow}<=0,0,${rawErF})`, r.pfEmployer);
         }
       }
 
-      // AG: ESIC @0.75% & AL: ESI @3.25% (Employer)
+      // AF: ESIC @0.75% & AK: ESI @3.25% (Employer)
       const hasEsi = validId(r.esiNo);
       const effEsiMode = r.esiMode && r.esiMode !== 'AUTO' ? r.esiMode : (hasEsi ? s.esiBase : 'NONE');
       if (effEsiMode === 'NONE' || !hasEsi || r.paidDays <= 0 || r.earnBasic <= 0 || r.gross <= 0) {
-        setFormula('AG', '0', 0);
-        setFormula('AL', '0', 0);
+        setFormula('AF', '0', 0);
+        setFormula('AK', '0', 0);
       } else if (effEsiMode === 'TOTAL_GROSS') {
-        setFormula('AG', `IF(V${xlRow}<=0,0,ROUND(AC${xlRow}*${s.esiRate},0))`, r.esiEmployee);
-        setFormula('AL', `IF(V${xlRow}<=0,0,ROUND(AC${xlRow}*${s.esiEmployerRate},0))`, r.esiEmployer);
+        setFormula('AF', `IF(U${xlRow}<=0,0,ROUND(AB${xlRow}*${s.esiRate},0))`, r.esiEmployee);
+        setFormula('AK', `IF(U${xlRow}<=0,0,ROUND(AB${xlRow}*${s.esiEmployerRate},0))`, r.esiEmployer);
       } else {
-        setFormula('AG', `IF(V${xlRow}<=0,0,ROUND(X${xlRow}*${s.esiRate},0))`, r.esiEmployee);
-        setFormula('AL', `IF(V${xlRow}<=0,0,ROUND(X${xlRow}*${s.esiEmployerRate},0))`, r.esiEmployer);
+        setFormula('AF', `IF(U${xlRow}<=0,0,ROUND(W${xlRow}*${s.esiRate},0))`, r.esiEmployee);
+        setFormula('AK', `IF(U${xlRow}<=0,0,ROUND(W${xlRow}*${s.esiEmployerRate},0))`, r.esiEmployer);
       }
 
-      // AI: Total Deduction = PF@12% (AF) + ESIC@0.75% (AG) + Advance Deduction (AH)
-      setFormula('AI', `AF${xlRow}+AG${xlRow}+AH${xlRow}`, r.totalDeduction);
-      // AJ: Net Payable = MAX(0, Total Gross AC - Total Deduction AI) (or 0 on hold)
-      setFormula('AJ', r.paymentHold ? '0' : `MAX(0,AC${xlRow}-AI${xlRow})`, r.netPayable);
+      // AH: Total Deduction = PF@12% (AE) + ESIC@0.75% (AF) + Advance Deduction (AG)
+      setFormula('AH', `AE${xlRow}+AF${xlRow}+AG${xlRow}`, r.totalDeduction);
+      // AI: Net Payable = MAX(0, Total Gross AB - Total Deduction AH) (or 0 on hold)
+      setFormula('AI', r.paymentHold ? '0' : `MAX(0,AB${xlRow}-AH${xlRow})`, r.netPayable);
 
-      ['N', 'O', 'Q', 'R', 'S', 'T', 'W', 'AD', 'AH'].forEach(colL => {
+      ['M', 'N', 'P', 'Q', 'R', 'S', 'V', 'AC', 'AG'].forEach(colL => {
         const cell = ws[colL + xlRow];
         if (cell && cell.t === 'n') cell.z = '#,##0';
       });
@@ -1516,18 +1555,18 @@
     if (normRows.length > 0) {
       const lastRow = firstDataRow + normRows.length - 1;
       const keyMap = {
-        N: 'basic', O: 'hra', P: 'gross', R: 'workingDays', S: 'sunAllow', T: 'hd', U: 'absent', V: 'paidDays', W: 'overtimeHours',
-        X: 'earnBasic', Y: 'earnHra', Z: 'grossEarned', AA: 'earnedBonus', AB: 'otAmount',
-        AC: 'totalGross', AD: 'manualAmount', AE: 'diffAmount', AF: 'pfEmployee',
-        AG: 'esiEmployee', AH: 'advance', AI: 'totalDeduction', AJ: 'netPayable',
-        AK: 'pfEmployer', AL: 'esiEmployer'
+        M: 'basic', N: 'hra', O: 'gross', Q: 'workingDays', R: 'sunAllow', S: 'hd', T: 'absent', U: 'paidDays', V: 'overtimeHours',
+        W: 'earnBasic', X: 'earnHra', Y: 'grossEarned', Z: 'earnedBonus', AA: 'otAmount',
+        AB: 'totalGross', AC: 'manualAmount', AD: 'diffAmount', AE: 'pfEmployee',
+        AF: 'esiEmployee', AG: 'advance', AH: 'totalDeduction', AI: 'netPayable',
+        AJ: 'pfEmployer', AK: 'esiEmployer'
       };
       Object.keys(keyMap).forEach(colLetter => {
         ws[colLetter + totalRowIdx] = useFormulas
           ? { t: 'n', f: `SUM(${colLetter}${firstDataRow}:${colLetter}${lastRow})`, v: totals[keyMap[colLetter]] || 0, z: '#,##0' }
           : { t: 'n', v: totals[keyMap[colLetter]] || 0, z: '#,##0' };
       });
-      ws['!autofilter'] = { ref: `A${hdrRow}:AM${lastRow}` };
+      ws['!autofilter'] = { ref: `A${hdrRow}:AL${lastRow}` };
     }
     const preRows = hdrRow > 1 ? Array.from({ length: hdrRow - 1 }, () => ({ hpt: 22 })) : [];
     ws['!rows'] = preRows.concat([{ hpt: 30 }]).concat(normRows.map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
@@ -1546,8 +1585,7 @@
       text(r.gender),
       text(r.department),
       text(r.designation),
-      text(r.cat1 || r.category),
-      text(r.category),
+      text(canonicalizeCardCategory(r.category)),
       Number(r.basic) || 0,
       Number(r.hra) || 0,
       Number(r.gross) || 0,
@@ -1579,7 +1617,7 @@
 
   function mainTotalFullAoa(label, t) {
     return [
-      '', '', label, '', '', '', '', '', '', '', '', '', '',
+      '', '', label, '', '', '', '', '', '', '', '', '',
       t.basic, t.hra, t.gross, '', t.workingDays, t.sunAllow, t.hd, t.absent, t.paidDays, t.overtimeHours,
       t.earnBasic, t.earnHra, t.grossEarned, t.earnedBonus, t.otAmount,
       t.totalGross, t.manualAmount, t.diffAmount, t.pfEmployee,
@@ -1686,8 +1724,8 @@
       ws['!cols'][0] = { wch: 7 };
       ws['!cols'][2] = { wch: Math.max(24, (ws['!cols'][2] && ws['!cols'][2].wch) || 24) };
       if (!isCompact && exp.includeEmployerCols === false) {
+        ws['!cols'][35] = { wch: 11, hidden: true };
         ws['!cols'][36] = { wch: 11, hidden: true };
-        ws['!cols'][37] = { wch: 11, hidden: true };
       }
       const tabName = safeSheetName(sheetTitle, used);
       XLSX.utils.book_append_sheet(wb, ws, tabName);
@@ -1707,9 +1745,9 @@
         headerRow1: hdrRow1,
         hasTotalRow: true,
         freezeCols: 3,
-        numCols: [13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37],
-        dedCols: [31, 32, 33, 34],
-        netCols: [35],
+        numCols: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
+        dedCols: [30, 31, 32, 33],
+        netCols: [34],
         alertRows: subRows.map((r, i) => (norm(r.remarks) === 'off roll' || r.paidDays <= 0) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
       };
     };
@@ -1725,7 +1763,7 @@
       const k = text(r.category) || 'OTHER';
       (catGroups[k] = catGroups[k] || []).push(r);
     });
-    const sortedCats = Object.keys(catGroups).sort();
+    const sortedCats = Object.keys(catGroups).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
     if (exp.sheets.categorySummary) {
       const catSummaryAoa = [[
         'S.No.', 'Category', 'Employees', 'Onroll', 'Off Roll', 'Earn Basic', 'Earn HRA',
@@ -2257,6 +2295,7 @@
     settingsOf,
     parseCsvText,
     parseCardNumber,
+    formatStandardCard,
     buildMasterCardMap,
     canonicalizeCardCategory,
     sheetToVisibleMatrix,
@@ -2331,37 +2370,36 @@
     { key: 'gender', label: 'Gender', col: 'I', width: 72, edit: 'text', optional: true, sortable: true },
     { key: 'department', label: 'Department', col: 'J', width: 122, edit: 'text', optional: true, sortable: true },
     { key: 'designation', label: 'Designation', col: 'K', width: 140, edit: 'text', optional: true, sortable: true },
-    { key: 'cat1', label: 'Catgrory 01', col: 'L', width: 112, edit: 'text', optional: true, sortable: true },
-    { key: 'category', label: 'Catgrory 02', col: 'M', width: 136, edit: 'text', optional: true, sortable: true },
-    { key: 'basic', label: 'Basic', col: 'N', width: 92, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'basic' },
-    { key: 'hra', label: 'HRA', col: 'O', width: 84, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'hra' },
-    { key: 'gross', label: 'Gross Total Salary', col: 'P', width: 108, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'gross', formula: r => `=${r.basic || 0} + ${r.hra || 0}` },
-    { key: 'monthDays', label: 'Month Days', col: 'Q', width: 78, edit: 'number', align: 'right', numeric: true, optional: true },
-    { key: 'workingDays', label: 'Working Days', col: 'R', width: 88, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'workingDays' },
-    { key: 'sunAllow', label: 'Sun Allow', col: 'S', width: 78, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'sunAllow' },
-    { key: 'hd', label: 'HD', col: 'T', width: 64, edit: 'number', align: 'right', numeric: true, optional: true, sortable: true, totalKey: 'hd' },
-    { key: 'absent', label: 'Absent', col: 'U', width: 70, align: 'right', numeric: true, optional: true, sortable: true, totalKey: 'absent', formula: r => `=MAX(0, ${r.monthDays} - ${r.paidDays})` },
-    { key: 'paidDays', label: 'Paid Days', col: 'V', width: 82, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'paidDays', formula: r => `=MIN(${r.monthDays}, ${r.workingDays || 0} + ${r.sunAllow || 0} + ${r.hd || 0})` },
-    { key: 'overtimeHours', label: 'OT Hours', col: 'W', width: 78, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'overtimeHours' },
-    { key: 'earnBasic', label: 'Earn Basic', col: 'X', width: 96, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnBasic', formula: r => `=ROUND(${r.basic} * ${r.paidDays} / ${r.monthDays}, 0)` },
-    { key: 'earnHra', label: 'Earn HRA', col: 'Y', width: 88, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnHra', formula: r => `=ROUND(${r.hra || 0} * ${r.paidDays} / ${r.monthDays}, 0)` },
-    { key: 'grossEarned', label: 'Gross Earned', col: 'Z', width: 106, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'grossEarned', formula: r => `=${r.earnBasic || 0} + ${r.earnHra || 0}` },
-    { key: 'earnedBonus', label: 'Bonus 8.33%', col: 'AA', width: 94, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnedBonus', formula: (r, s) => `=ROUND(${r.earnBasic || 0} * ${s.bonusRate}%, 0)` },
-    { key: 'otAmount', label: 'OT Amount', col: 'AB', width: 90, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'otAmount', formula: (r, s) => `=ROUND((${r.gross || 0} / ${s.otDivisor}) * ${r.overtimeHours || 0}, 0)` },
-    { key: 'totalGross', label: 'Total Gross salary', col: 'AC', width: 116, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'totalGross', formula: r => `=ROUND(${r.grossEarned || 0} + ${r.earnedBonus || 0} + ${r.otAmount || 0}, 0)` },
-    { key: 'manualAmount', label: 'Manual Amount', col: 'AD', width: 110, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'manualAmount' },
-    { key: 'diffAmount', label: 'Diff. Amount', col: 'AE', width: 94, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'diffAmount', formula: r => `=MAX(0, ${r.manualAmount || 0} - ${r.totalGross})` },
+    { key: 'category', label: 'Category', col: 'L', width: 136, edit: 'text', optional: true, sortable: true },
+    { key: 'basic', label: 'Basic', col: 'M', width: 92, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'basic' },
+    { key: 'hra', label: 'HRA', col: 'N', width: 84, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'hra' },
+    { key: 'gross', label: 'Gross Total Salary', col: 'O', width: 108, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'gross', formula: r => `=${r.basic || 0} + ${r.hra || 0}` },
+    { key: 'monthDays', label: 'Month Days', col: 'P', width: 78, edit: 'number', align: 'right', numeric: true, optional: true },
+    { key: 'workingDays', label: 'Working Days', col: 'Q', width: 88, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'workingDays' },
+    { key: 'sunAllow', label: 'Sun Allow', col: 'R', width: 78, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'sunAllow' },
+    { key: 'hd', label: 'HD', col: 'S', width: 64, edit: 'number', align: 'right', numeric: true, optional: true, sortable: true, totalKey: 'hd' },
+    { key: 'absent', label: 'Absent', col: 'T', width: 70, edit: 'number', align: 'right', numeric: true, optional: true, sortable: true, totalKey: 'absent', formula: r => `=MAX(0, ${r.monthDays} - ${r.paidDays})` },
+    { key: 'paidDays', label: 'Paid Days', col: 'U', width: 82, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'paidDays', formula: r => `=MIN(${r.monthDays}, ${r.workingDays || 0} + ${r.sunAllow || 0} + ${r.hd || 0})` },
+    { key: 'overtimeHours', label: 'OT Hours', col: 'V', width: 78, edit: 'number', align: 'right', numeric: true, sortable: true, totalKey: 'overtimeHours' },
+    { key: 'earnBasic', label: 'Earn Basic', col: 'W', width: 96, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnBasic', formula: r => `=ROUND(${r.basic} * ${r.paidDays} / ${r.monthDays}, 0)` },
+    { key: 'earnHra', label: 'Earn HRA', col: 'X', width: 88, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnHra', formula: r => `=ROUND(${r.hra || 0} * ${r.paidDays} / ${r.monthDays}, 0)` },
+    { key: 'grossEarned', label: 'Gross Earned', col: 'Y', width: 106, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'grossEarned', formula: r => `=${r.earnBasic || 0} + ${r.earnHra || 0}` },
+    { key: 'earnedBonus', label: 'Bonus 8.33%', col: 'Z', width: 94, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'earnedBonus', formula: (r, s) => `=ROUND(${r.earnBasic || 0} * ${s.bonusRate}%, 0)` },
+    { key: 'otAmount', label: 'OT Amount', col: 'AA', width: 90, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'otAmount', formula: (r, s) => `=ROUND((${r.gross || 0} / ${s.otDivisor}) * ${r.overtimeHours || 0}, 0)` },
+    { key: 'totalGross', label: 'Total Gross salary', col: 'AB', width: 116, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'totalGross', formula: r => `=ROUND(${r.grossEarned || 0} + ${r.earnedBonus || 0} + ${r.otAmount || 0}, 0)` },
+    { key: 'manualAmount', label: 'Manual Amount', col: 'AC', width: 110, edit: 'number', align: 'right', money: true, numeric: true, sortable: true, totalKey: 'manualAmount' },
+    { key: 'diffAmount', label: 'Diff. Amount', col: 'AD', width: 94, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'diffAmount', formula: r => `=MAX(0, ${r.manualAmount || 0} - ${r.totalGross})` },
     { key: 'pfMode', label: 'PF Rule', col: 'PF Rule', width: 102, edit: 'select', options: ['AUTO', 'FULL_12', 'CAP_15000', 'GROSS_12', 'LOCK_4200', 'NONE'], optional: true, sortable: true },
-    { key: 'pfEmployee', label: 'PF@12%', col: 'AF', width: 86, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'pfEmployee', formula: (r, s) => `=ROUND(EarnBasic * ${(s.pfRate * 100).toFixed(2)}%, 0)` },
+    { key: 'pfEmployee', label: 'PF@12%', col: 'AE', width: 86, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'pfEmployee', formula: (r, s) => `=ROUND(EarnBasic * ${(s.pfRate * 100).toFixed(2)}%, 0)` },
     { key: 'esiMode', label: 'ESIC Rule', col: 'ESI Rule', width: 100, edit: 'select', options: ['AUTO', 'EARN_BASIC', 'TOTAL_GROSS', 'NONE'], optional: true, sortable: true },
-    { key: 'esiEmployee', label: 'ESIC @0.75%', col: 'AG', width: 90, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'esiEmployee', formula: (r, s) => `=ROUND(EarnBasic * ${(s.esiRate * 100).toFixed(2)}%, 0)` },
-    { key: 'advance', label: 'Advance Ded.', col: 'AH', width: 96, edit: 'number', align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'advance' },
-    { key: 'totalDeduction', label: 'Total Ded.', col: 'AI', width: 98, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'totalDeduction', formula: r => `=${r.pfEmployee} + ${r.esiEmployee} + ${r.advance}` },
-    { key: 'netPayable', label: 'Net Payable', col: 'AJ', width: 112, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'netPayable', formula: r => `=${r.totalGross} - ${r.totalDeduction}` },
-    { key: 'pfEmployer', label: 'PF @13%', col: 'AK', width: 88, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'pfEmployer', formula: (r, s) => `=ROUND(PFWage * ${(s.pfEmployerRate * 100).toFixed(2)}%, 0)` },
-    { key: 'esiEmployer', label: 'ESI @3.25%', col: 'AL', width: 90, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'esiEmployer', formula: (r, s) => `=ROUND(ESIWage * ${(s.esiEmployerRate * 100).toFixed(2)}%, 0)` },
+    { key: 'esiEmployee', label: 'ESIC @0.75%', col: 'AF', width: 90, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'esiEmployee', formula: (r, s) => `=ROUND(EarnBasic * ${(s.esiRate * 100).toFixed(2)}%, 0)` },
+    { key: 'advance', label: 'Advance Ded.', col: 'AG', width: 96, edit: 'number', align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'advance' },
+    { key: 'totalDeduction', label: 'Total Ded.', col: 'AH', width: 98, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'totalDeduction', formula: r => `=${r.pfEmployee} + ${r.esiEmployee} + ${r.advance}` },
+    { key: 'netPayable', label: 'Net Payable', col: 'AI', width: 112, align: 'right', money: true, numeric: true, sortable: true, totalKey: 'netPayable', formula: r => `=${r.totalGross} - ${r.totalDeduction}` },
+    { key: 'pfEmployer', label: 'PF @13%', col: 'AJ', width: 88, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'pfEmployer', formula: (r, s) => `=ROUND(PFWage * ${(s.pfEmployerRate * 100).toFixed(2)}%, 0)` },
+    { key: 'esiEmployer', label: 'ESI @3.25%', col: 'AK', width: 90, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'esiEmployer', formula: (r, s) => `=ROUND(ESIWage * ${(s.esiEmployerRate * 100).toFixed(2)}%, 0)` },
     { key: 'paymentHold', label: 'Hold', col: 'Hold', width: 56, edit: 'checkbox', align: 'center', optional: true, sortable: true },
-    { key: 'remarks', label: 'Remarks', col: 'AM', width: 104, edit: 'select', options: ['onroll', 'off roll'], sortable: true },
+    { key: 'remarks', label: 'Remarks', col: 'AL', width: 104, edit: 'select', options: ['onroll', 'off roll'], sortable: true },
     { key: '_delete', label: 'Action', col: '', width: 74, align: 'center' }
   ];
 
@@ -2369,20 +2407,20 @@
     FULL: {},
     ATTENDANCE: {
       father: true, dob: true, doj: true, pfNo: true, esiNo: true, gender: true,
-      department: true, designation: true, cat1: true, hra: true, earnedBonus: true,
+      department: true, designation: true, hra: true, earnedBonus: true,
       otAmount: true, manualAmount: true, diffAmount: true, pfMode: true, pfEmployee: true,
       esiMode: true, esiEmployee: true, advance: true, totalDeduction: true,
       pfEmployer: true, esiEmployer: true, paymentHold: true
     },
     STATUTORY: {
       father: true, dob: true, doj: true, gender: true, department: true, designation: true,
-      cat1: true, monthDays: true, workingDays: true, sunAllow: true, hd: true, absent: true,
+      monthDays: true, workingDays: true, sunAllow: true, hd: true, absent: true,
       earnHra: true, grossEarned: true, earnedBonus: true, otAmount: true, manualAmount: true,
       diffAmount: true, paymentHold: true
     },
     COMPACT: {
       father: true, dob: true, doj: true, pfNo: true, esiNo: true, gender: true,
-      department: true, designation: true, cat1: true, monthDays: true, hd: true, absent: true,
+      department: true, designation: true, monthDays: true, hd: true, absent: true,
       pfMode: true, esiMode: true, pfEmployer: true, esiEmployer: true, paymentHold: true
     }
   };
@@ -2397,7 +2435,11 @@
     if (!sh || !Array.isArray(sh.rows)) return sh;
     const s = settingsOf(sh.settings);
     sh.rows.forEach(r => {
-      if (r && (r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined)) {
+      if (!r) return;
+      r.category = canonicalizeCardCategory(r.category) || 'OTHER';
+      r.cat1 = r.category;
+      if (r.cardShiftedFrom) r.cardShiftedFrom = canonicalizeCardCategory(r.cardShiftedFrom) || r.cardShiftedFrom;
+      if (r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined) {
         recalculateRow(r, s);
       }
     });
@@ -3168,8 +3210,11 @@
         row._attendancePartsLocked = false;
       }
     } else {
-      row[field] = text(rawVal);
-      if (field === 'category') row.mamCategoryLocked = true;
+      row[field] = field === 'category' ? (canonicalizeCardCategory(rawVal) || 'OTHER') : text(rawVal);
+      if (field === 'category') {
+        row.cat1 = row.category;
+        row.mamCategoryLocked = true;
+      }
       if (field === 'empId') {
         const master = indexEmployeeMaster(getEmployeeMasterList());
         const emp = master.byCode[codeKey(rawVal)];
@@ -3182,8 +3227,8 @@
           if (!validId(row.esiNo)) row.esiNo = text(emp.esi_no || 'NA');
           if (!row.designation) row.designation = text(emp.desig);
           if (!row.department) row.department = text(emp.dept);
-          if (!row.cat1) row.cat1 = text(emp.cat1 || emp.cat2);
-          if (!row.category || row.category === 'OTHER') row.category = text(emp.cat2 || emp.cat1 || 'OTHER').toUpperCase();
+          if (!row.category || row.category === 'OTHER') row.category = canonicalizeCardCategory(emp.cat2 || emp.cat1 || 'OTHER') || 'OTHER';
+          row.cat1 = row.category;
           if (!row.basic) row.basic = num(emp.basic) || 0;
           if (!row.gross) row.gross = num(emp.gross || emp.new_gross) || 0;
           if (!row.hra && row.gross >= row.basic) row.hra = Math.max(0, round0(row.gross - row.basic));
@@ -3223,7 +3268,7 @@
     [
       'workingDays', 'sunAllow', 'hd', 'paidDays', 'overtimeHours',
       'name', 'father', 'dob', 'doj', 'pfNo', 'esiNo', 'department', 'designation',
-      'cat1', 'category', 'basic', 'hra', 'gross', 'remarks', 'manualAmount', 'advance'
+      'category', 'basic', 'hra', 'gross', 'remarks', 'manualAmount', 'advance'
     ].forEach(k => {
       const inp = tr.querySelector(`[data-field="${k}"]`);
       if (inp && document.activeElement !== inp) {
@@ -3394,6 +3439,11 @@
         if (!findVal) r[field] = replaceVal;
         else if (norm(cur) === norm(findVal)) r[field] = replaceVal;
         else r[field] = cur.replace(new RegExp(findVal.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), replaceVal);
+        if (field === 'category') {
+          r.category = canonicalizeCardCategory(r.category) || 'OTHER';
+          r.cat1 = r.category;
+          r.mamCategoryLocked = true;
+        }
         if (field === 'remarks') r._remarksEdited = true;
         recalculateRow(r, s);
         count++;
@@ -3423,8 +3473,8 @@
       gender: 'MALE',
       department: '',
       designation: '',
-      cat1: '',
-      category: state.categoryFilter !== 'ALL' ? state.categoryFilter : 'STAFF NAME',
+      cat1: state.categoryFilter !== 'ALL' ? (canonicalizeCardCategory(state.categoryFilter) || 'STAFF NAME') : 'STAFF NAME',
+      category: state.categoryFilter !== 'ALL' ? (canonicalizeCardCategory(state.categoryFilter) || 'STAFF NAME') : 'STAFF NAME',
       basic: 0,
       hra: 0,
       gross: 0,
@@ -3493,15 +3543,17 @@
         r.gender = text(emp.gender) || r.gender;
         r.designation = text(emp.desig) || r.designation;
         r.department = text(emp.dept) || r.department;
-        const masterCat = text(emp.cat2 || emp.cat1).toUpperCase();
-        // If employee shifted Card in Mam Sheet (e.g. Master CARD NO. 1 -> Mam C7 / CARD NO.7), preserve shifted Card!
+        const masterCatNorm = canonicalizeCardCategory(emp.cat2 || emp.cat1);
+        r.category = canonicalizeCardCategory(r.category) || 'OTHER';
+        // If employee shifted Card in Mam Sheet (e.g. Master Card no.07 -> Mam Card no.01), preserve shifted Card!
         if (r.mamCategoryLocked) {
-          if (masterCat && canonicalizeCardCategory(masterCat, masterCardMap) !== r.category) {
-            r.cardShiftedFrom = masterCat;
+          if (masterCatNorm && masterCatNorm !== r.category) {
+            r.cardShiftedFrom = masterCatNorm;
           }
         } else {
-          r.category = (masterCat || r.category || 'OTHER').toUpperCase();
+          r.category = masterCatNorm || r.category || 'OTHER';
         }
+        r.cat1 = r.category;
         r.dob = text(emp.dob) || r.dob;
         r.doj = text(emp.doj) || r.doj;
         r.bankName = text(emp.bank_name) || r.bankName;
@@ -3910,7 +3962,7 @@
         const k = text(r.category) || 'OTHER';
         (groups[k] = groups[k] || []).push(r);
       });
-      const cats = Object.keys(groups).sort();
+      const cats = Object.keys(groups).sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
       const hdrs = ['S.No.', 'Category (Click to Filter)', 'Employees', 'Onroll', 'Off Roll', 'Earn Basic', 'Total Gross', 'Manual Amount', 'Diff. Amount', 'PF@12%', 'ESIC@0.75%', 'Advance', 'Net Payable'];
       if (colgroup) colgroup.innerHTML = hdrs.map((_, i) => `<col style="width:${i === 1 ? 220 : i === 0 ? 58 : 115}px">`).join('');
       if (thead) thead.innerHTML = `<tr>${hdrs.map((h, i) => `<th style="${i >= 2 ? 'text-align:right' : ''}">${esc(h)}</th>`).join('')}</tr>`;
@@ -4152,7 +4204,7 @@
       <div class="mcs-colpop-head">
         <strong>Columns &amp; Presets</strong>
         <div style="display:flex;gap:4px;flex-wrap:wrap">
-          <button type="button" class="mcs-mini-btn" id="mcsColShowAll">Full 39</button>
+          <button type="button" class="mcs-mini-btn" id="mcsColShowAll">Full 38</button>
           <button type="button" class="mcs-mini-btn" id="mcsColAttendance">Attendance</button>
           <button type="button" class="mcs-mini-btn" id="mcsColStatutory">PF/ESI</button>
           <button type="button" class="mcs-mini-btn" id="mcsColCompact">Compact</button>
@@ -4327,7 +4379,7 @@
     const savedKeys = Object.keys(state.sheets).sort().reverse();
     const allRows = sh && Array.isArray(sh.rows) ? sh.rows : [];
     const list = filteredRows();
-    const categories = [...new Set(allRows.map(r => text(r.category)).filter(Boolean))].sort();
+    const categories = [...new Set(allRows.map(r => text(r.category)).filter(Boolean))].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
 
     // Update top month switcher
     const sw = $('mcsMonthSwitch');
@@ -5337,7 +5389,7 @@
             <div class="mcs-title-row">
               <div class="mcs-title">Mam → ESI &amp; PF Compliance Sheet</div>
             </div>
-            <div id="mcsSheetMeta" class="mcs-meta">Verified Lokesh Formulas · 39-Column Full Compliance Excel</div>
+            <div id="mcsSheetMeta" class="mcs-meta">Verified Lokesh Formulas · 38-Column Full Compliance Excel (1 Category)</div>
           </div>
           <div class="mcs-actions-zone">
             <select id="mcsMonthSwitch" class="mcs-select" title="Saved monthly compliance sheets"></select>
@@ -5371,7 +5423,7 @@
           </div>
           <div class="mcs-toolbar-right">
             <select id="mcsViewPreset" class="mcs-select" title="Switch grid column preset">
-              <option value="FULL">Full 39-Col View</option>
+              <option value="FULL">Full 38-Col View</option>
               <option value="ATTENDANCE">Attendance View</option>
               <option value="STATUTORY">PF &amp; ESIC View</option>
               <option value="COMPACT">Compact View</option>
@@ -5561,7 +5613,7 @@
             </table>
           </div>
           <div id="mcsSheetTabs" class="mcs-sheet-tabs">
-            <button type="button" class="mcs-sheet-tab active" data-tab="MAIN">Main Sheet (39 Cols)</button>
+            <button type="button" class="mcs-sheet-tab active" data-tab="MAIN">Main Sheet (38 Cols)</button>
             <button type="button" class="mcs-sheet-tab" data-tab="CATEGORY">Category Summary</button>
             <button type="button" class="mcs-sheet-tab" data-tab="BANK">Bank NEFT Transfer</button>
             <button type="button" class="mcs-sheet-tab" data-tab="PF_ESIC">PF &amp; ESIC Summary</button>
@@ -5611,7 +5663,7 @@
                 <div class="mcs-field">
                   <label>Excel Column Format</label>
                   <select id="mcsExpTemplate">
-                    <option value="FULL">Full ATPL Compliance (39 Cols + Working Days + HRA + Bonus)</option>
+                    <option value="FULL">Full ATPL Compliance (38 Cols · 1 Category + Working Days + HRA + Bonus)</option>
                     <option value="COMPACT_25">Compact Legacy Format (25 Cols)</option>
                   </select>
                 </div>
