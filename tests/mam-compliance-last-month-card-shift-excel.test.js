@@ -459,3 +459,125 @@ test('Screenshot Mam sheet (CARD NO 01 | EMP NAME | EMP AMOUNT): shifts Master C
   assert.equal(sumAoa[1][2], 5);
   assert.ok(wb.SheetNames.includes('Card no.01'));
 });
+
+test('Human-brain <3500 off-roll, top-bar Holiday (HD) inside Paid Days, honest AC-AB Diff without MAX(0) & strict 3-wd OT cap', async () => {
+  const master = [
+    { emp_id: '26527', name: 'AJAY', cat1: 'CARD NO 01', cat2: 'CARD NO 01', basic: 26522, hra: 3978, gross: 30500, pf_no: '1001', esi_no: '2701' },
+    { emp_id: '26645', name: 'BIJAY MONDAL', cat1: 'CARD NO 01', cat2: 'CARD NO 01', basic: 18000, hra: 2700, gross: 20700, pf_no: '1002', esi_no: '2702' },
+    { emp_id: '26402', name: 'SARITA', cat1: 'CARD NO 01', cat2: 'CARD NO 01', basic: 24130, hra: 3740, gross: 27870, pf_no: '1003', esi_no: '2703' },
+    { emp_id: '26629', name: 'BIPALB BARMAN', cat1: 'CARD NO 01', cat2: 'CARD NO 01', basic: 15000, hra: 2250, gross: 17250, pf_no: '1004', esi_no: '2704' },
+    { emp_id: '26999', name: 'HIGH SALARY WORKER', cat1: 'CARD NO 01', cat2: 'CARD NO 01', basic: 39130, hra: 5870, gross: 45000, pf_no: '1005', esi_no: '2705' }
+  ];
+  const mamMatrix = [
+    ['CARD NO 01', 'EMP NAME', 'EMP AMOUNT'],
+    ['26527', 'AJAY', 3347],                 // <3500 workable (3 days) -> On Roll!
+    ['26645', 'BIJAY MONDAL', 22927],        // Full on-roll + holiday target
+    ['26402', 'SARITA', 90],                 // Tiny 90 -> Off Roll, 0 PF/ESIC, 100% Diff
+    ['26629', 'BIPALB BARMAN', 500],         // Tiny 500 -> Off Roll, 0 PF/ESIC, 100% Diff
+    ['26999', 'HIGH SALARY WORKER', 1600]     // <3500 only 1 day (<2 wd) -> Off Roll!
+  ];
+  const parsed = studio.parseMamMatrix(mamMatrix, 'Sheet1', 'MAM_SMART.xlsx');
+  const rows = studio.generateComplianceRows(parsed, master, { settings: { month: '2026-11', monthDays: 30, holidayDays: 1 } });
+
+  const ajay = rows.find(r => r.empId === '26527');
+  const bijay = rows.find(r => r.empId === '26645');
+  const sarita = rows.find(r => r.empId === '26402');
+  const bipalb = rows.find(r => r.empId === '26629');
+  const highSal = rows.find(r => r.empId === '26999');
+
+  // 1) Smart < 3500 check
+  assert.equal(ajay.remarks, 'onroll');
+  assert.ok(ajay.workingDays >= 2 && ajay.overtimeHours <= 3, '3 working days can NEVER get 32 OT hours');
+  assert.equal(sarita.paidDays, 0);
+  assert.equal(sarita.hd, 0);
+  assert.equal(sarita.totalGross, 0);
+  assert.equal(sarita.diffAmount, 90);
+  assert.equal(sarita.pfEmployee, 0);
+  assert.equal(sarita.remarks, 'off roll');
+  assert.equal(bipalb.paidDays, 0);
+  assert.equal(bipalb.diffAmount, 500);
+  assert.equal(bipalb.remarks, 'off roll');
+  assert.equal(highSal.paidDays, 0);
+  assert.equal(highSal.diffAmount, 1600);
+  assert.equal(highSal.remarks, 'off roll');
+
+  // 2) Holiday = 1 adjusts INSIDE Paid Days for Bijay without pushing Total Gross above Manual Amount
+  assert.equal(bijay.hd, 1);
+  assert.equal(bijay.workingDays + bijay.sunAllow + bijay.hd, bijay.paidDays);
+  assert.ok(rows.every(r => r.totalGross <= r.manualAmount && r.diffAmount >= 0), 'Zero negative diffs allowed on auto-calculated rows');
+
+  // 3) Honest Excel Diff formula (=AC2-AB2 without MAX(0, ...))
+  const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-11', monthDays: 30, holidayDays: 1 }, { mamFile: 'MAM_SMART.xlsx' });
+  const wsMain = wb.Sheets['Main Sheet'];
+  assert.equal(wsMain['AD2'].f, 'AC2-AB2', 'Diff formula must be honest AC2-AB2 without MAX(0, ...) clamp');
+  assert.ok(!wsMain['AD2'].f.includes('MAX('));
+
+  // 4) Browser VM: auto-heal old sheet with 3 wd / 32 OT + test top-bar mcsTopHoliday control
+  const studioSrc = fs.readFileSync(path.join(ROOT, 'mam-compliance-excel-studio.js'), 'utf8');
+  const elements = new Map();
+  function makeEl(tag, id) {
+    return {
+      tagName: tag || 'DIV', id: id || '', className: '', style: {}, dataset: {}, children: [],
+      value: '', disabled: false, textContent: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      addEventListener(ev, fn) { if (ev === 'keydown') this._onkeydown = fn; },
+      querySelector() { return null; }, querySelectorAll() { return []; },
+      appendChild(child) { this.children.push(child); if (child && child.id) elements.set(child.id, child); return child; },
+      remove() {}, click() {},
+      set innerHTML(html) {
+        this._innerHTML = String(html || '');
+        for (const m of this._innerHTML.matchAll(/id="([^"]+)"/g)) {
+          if (!elements.has(m[1])) elements.set(m[1], makeEl('DIV', m[1]));
+        }
+      },
+      get innerHTML() { return this._innerHTML || ''; }
+    };
+  }
+  const body = makeEl('BODY', '');
+  const head = makeEl('HEAD', '');
+  const storageMap = new Map();
+  storageMap.set('AroraTextilesEmployeeMasterV3', JSON.stringify(master));
+  storageMap.set('ATPL_ComplianceSheets_V1', JSON.stringify({
+    '2026-11': {
+      id: '2026-11',
+      month: '2026-11',
+      mamFile: 'OLD.xlsx',
+      settings: { month: '2026-11', monthDays: 30, maxOtHours: 32, clampNegativeDiff: true, otCapByWorkingDays: true },
+      rows: [
+        { uid: 'r1', empId: '26527', name: 'AJAY', category: 'Card no.01', basic: 26522, hra: 3978, gross: 30500, monthDays: 30, workingDays: 3, sunAllow: 0, hd: 0, paidDays: 3, overtimeHours: 32, manualAmount: 3347, pfNo: '1001', esiNo: '2701' },
+        { uid: 'r2', empId: '26645', name: 'BIJAY MONDAL', category: 'Card no.01', basic: 18000, hra: 2700, gross: 20700, monthDays: 30, workingDays: 25, sunAllow: 4, hd: 0, paidDays: 29, overtimeHours: 1, manualAmount: 22927, pfNo: '1002', esiNo: '2702' }
+      ]
+    }
+  }));
+  const pageEl = makeEl('DIV', 'page-mamsalary');
+  elements.set('page-mamsalary', pageEl);
+  const sandbox = {
+    console, Math, Date, JSON, Set, Map, RegExp, Object, Array, Number, String, Boolean, Promise, URL, Blob, Uint8Array,
+    XLSX,
+    localStorage: { getItem: k => (storageMap.has(k) ? storageMap.get(k) : null), setItem: (k, v) => storageMap.set(k, String(v)), removeItem: k => storageMap.delete(k) },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    setTimeout, clearTimeout,
+    addEventListener() {}, removeEventListener() {},
+    fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }),
+    document: { readyState: 'complete', head, body, getElementById: id => elements.get(id) || null, createElement: tag => makeEl(tag, ''), querySelector: sel => (sel === '.content' ? body : null), querySelectorAll: () => [], addEventListener() {} }
+  };
+  sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
+  vm.runInNewContext(studioSrc, sandbox);
+
+  // Hydrated old sheet must have auto-healed 3 wd / 32 OT -> <= 3 OT & disabled clampNegativeDiff
+  const healed = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-11'];
+  const healedAjay = healed.rows.find(r => r.empId === '26527');
+  assert.ok(healedAjay.overtimeHours <= 3, 'Old 3 working days / 32 OT row must auto-heal on load');
+  assert.ok(healedAjay.totalGross <= healedAjay.manualAmount);
+
+  // Top-bar Holiday input exists and updates sheet cleanly without breaking Paid Days / Diff
+  const topHol = elements.get('mcsTopHoliday');
+  assert.ok(topHol, 'Top bar Holiday (HD) input must exist');
+  topHol.onchange({ target: { value: '2' } });
+  const afterHol = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-11'];
+  const holBijay = afterHol.rows.find(r => r.empId === '26645');
+  assert.equal(afterHol.settings.holidayDays, 2);
+  assert.equal(holBijay.hd, 2);
+  assert.equal(holBijay.workingDays + holBijay.sunAllow + holBijay.hd, holBijay.paidDays);
+  assert.ok(holBijay.diffAmount >= 0 && holBijay.totalGross <= holBijay.manualAmount);
+});

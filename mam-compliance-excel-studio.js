@@ -34,6 +34,7 @@
   const DEFAULT_SETTINGS = {
     month: '',
     monthDays: 31,
+    holidayDays: 0,
     maxOtHours: 32,
     bonusMode: 'BASIC_833',   // BASIC_833 | GROSS_10 | NONE
     bonusRate: 8.33,          // % of Earn Basic
@@ -46,8 +47,10 @@
     esiEmployerRate: 0.0325,
     esiBase: 'EARN_BASIC',    // EARN_BASIC (Lokesh verified) | TOTAL_GROSS
     autoPullAdvance: true,
-    clampNegativeDiff: true,
+    clampNegativeDiff: false,
     otCapByWorkingDays: true,
+    smallOffRollCutoff: 1500,
+    smartOffRollBelow: 3500,
     officeStaffPfGuard: true,
     officeStaffPfMin: 2100,
     officeStaffPfMax: 2500,
@@ -136,20 +139,23 @@
     s.month = text(s.month) || todayMonth();
     const dm = daysInMonth(s.month);
     s.monthDays = (num(s.monthDays) && num(s.monthDays) > 0) ? Math.min(31, Math.max(1, round0(s.monthDays))) : dm;
-    ['maxOtHours', 'bonusRate', 'otDivisor', 'pfRate', 'pfEmployerRate', 'pfCap', 'esiRate', 'esiEmployerRate', 'officeStaffPfMin', 'officeStaffPfMax', 'officeStaffPfBandPct'].forEach(k => {
+    ['holidayDays', 'maxOtHours', 'bonusRate', 'otDivisor', 'pfRate', 'pfEmployerRate', 'pfCap', 'esiRate', 'esiEmployerRate', 'smallOffRollCutoff', 'smartOffRollBelow', 'officeStaffPfMin', 'officeStaffPfMax', 'officeStaffPfBandPct'].forEach(k => {
       const n = num(s[k]);
       s[k] = n === null ? DEFAULT_SETTINGS[k] : n;
     });
     if (!['BASIC_833', 'GROSS_10', 'NONE'].includes(s.bonusMode)) s.bonusMode = 'BASIC_833';
     if (!['FULL_12', 'CAP_15000', 'NONE'].includes(s.pfDefaultMode)) s.pfDefaultMode = 'FULL_12';
     if (!['EARN_BASIC', 'TOTAL_GROSS'].includes(s.esiBase)) s.esiBase = 'EARN_BASIC';
+    s.holidayDays = Math.min(15, Math.max(0, round2(s.holidayDays)));
+    s.smallOffRollCutoff = Math.max(0, round0(s.smallOffRollCutoff));
+    s.smartOffRollBelow = Math.max(s.smallOffRollCutoff, round0(s.smartOffRollBelow));
     s.otCapByWorkingDays = s.otCapByWorkingDays !== false;
     s.officeStaffPfGuard = s.officeStaffPfGuard !== false;
     s.officeStaffPfMin = Math.max(0, round0(s.officeStaffPfMin));
     s.officeStaffPfMax = Math.max(s.officeStaffPfMin, round0(s.officeStaffPfMax));
     s.officeStaffPfBandPct = Math.min(50, Math.max(0, Number(s.officeStaffPfBandPct) || 0));
     s.autoPullAdvance = s.autoPullAdvance !== false;
-    s.clampNegativeDiff = s.clampNegativeDiff !== false;
+    s.clampNegativeDiff = s.clampNegativeDiff === true;
     return s;
   }
 
@@ -843,10 +849,22 @@
     return /\b(office\s*staff|off\s*staff|staff\s*name|office|staff)\b/i.test(blob);
   }
 
-  function splitPaidDays(paidDays, hd) {
+  function splitPaidDays(paidDays, explicitHd, globalHolidays) {
     const d = Math.max(0, Number(paidDays) || 0);
-    const halfHoliday = Math.max(0, Number(hd) || 0);
-    const sunAllow = d <= 0 ? 0 : Math.min(4, Math.floor(d / 6));
+    if (d <= 0) return { workingDays: 0, sunAllow: 0, hd: 0 };
+    const sunAllow = Math.min(4, Math.floor(d / 6));
+    const avail = Math.max(0, round2(d - sunAllow));
+    let halfHoliday = 0;
+    const expNum = num(explicitHd);
+    if (expNum !== null && expNum > 0) {
+      halfHoliday = Math.min(avail, Math.max(0, expNum));
+    } else {
+      const gHd = Math.max(0, num(globalHolidays) || 0);
+      if (gHd > 0 && d >= 5 && avail > 1) {
+        const eligibleMax = d >= 15 ? gHd : Math.min(gHd, 1);
+        halfHoliday = round2(Math.min(eligibleMax, Math.max(0, avail - 1)));
+      }
+    }
     const workingDays = Math.max(0, round2(d - sunAllow - halfHoliday));
     return { workingDays, sunAllow, hd: halfHoliday };
   }
@@ -870,12 +888,16 @@
     return round0(ge + bonus + otAmt);
   }
 
-  // Verified Greedy-Highest-Days-First solver matching Lokesh compliance sheet patterns (98.4% within Rs.350 diff)
+  // Verified Greedy-Highest-Days-First solver with Human-Brain < ₹3,500 Off-Roll Cutoff, Holiday (HD) inside Paid Days, & strict TotalGross <= Manual
   function deriveDaysAndOt(manualAmount, basic, gross, settings) {
     const s = settingsOf(settings);
     const md = s.monthDays || 31;
     const wanted = num(manualAmount);
     if (wanted === null || wanted <= 0 || !gross || gross <= 0) {
+      return { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 };
+    }
+    // Tiny amounts (< ₹1,500 e.g. 90, 500, 700) go straight Off Roll -> ₹0 PF/ESIC, 100% Diff
+    if (s.smallOffRollCutoff > 0 && wanted < s.smallOffRollCutoff) {
       return { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 };
     }
     let bestDays = 0;
@@ -885,7 +907,7 @@
         break;
       }
     }
-    const split = splitPaidDays(bestDays, 0);
+    const split = splitPaidDays(bestDays, null, s.holidayDays);
     const realisticMaxOt = s.otCapByWorkingDays === false
       ? Math.max(0, Number(s.maxOtHours) || 32)
       : maxRealisticOtForWorkingDays(split.workingDays, bestDays, s.maxOtHours);
@@ -897,13 +919,34 @@
         break;
       }
     }
+    let finalTg = calculateTotalGross(basic, gross, bestDays, bestOt, s);
+    while (finalTg > wanted && bestOt > 0) {
+      bestOt--;
+      finalTg = calculateTotalGross(basic, gross, bestDays, bestOt, s);
+    }
+    while (finalTg > wanted && bestDays > 0) {
+      bestDays--;
+      finalTg = calculateTotalGross(basic, gross, bestDays, bestOt, s);
+    }
+    const finalSplit = splitPaidDays(bestDays, null, s.holidayDays);
+    if (bestDays <= 0 || finalTg <= 0) {
+      return { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 };
+    }
+    // Human-Brain check for ₹1,500 – ₹3,499: keep On Roll only if >= 2 working days cleanly cover >= 65% of Manual Amount
+    if (s.smartOffRollBelow > 0 && wanted < s.smartOffRollBelow) {
+      const leftover = round0(wanted - finalTg);
+      const maxLeftover = Math.max(500, round0(wanted * 0.35));
+      if (bestDays < 2 || finalSplit.workingDays < 2 || leftover > maxLeftover) {
+        return { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 };
+      }
+    }
     return {
       paidDays: bestDays,
-      workingDays: split.workingDays,
-      sunAllow: split.sunAllow,
-      hd: 0,
+      workingDays: finalSplit.workingDays,
+      sunAllow: finalSplit.sunAllow,
+      hd: finalSplit.hd,
       overtimeHours: bestOt,
-      totalGross: calculateTotalGross(basic, gross, bestDays, bestOt, s)
+      totalGross: finalTg
     };
   }
 
@@ -983,7 +1026,7 @@
       row.paidDays = Math.max(0, Math.min(row.monthDays, round2(row.workingDays + row.sunAllow + row.hd)));
     } else {
       row.paidDays = Math.max(0, Math.min(row.monthDays, num(row.paidDays) || 0));
-      const split = splitPaidDays(row.paidDays, row.hd || 0);
+      const split = splitPaidDays(row.paidDays, row._attendancePartsLocked ? (row.hd || 0) : null, s.holidayDays);
       if (row.workingDays === undefined || row.workingDays === null || !row._attendancePartsLocked) {
         row.sunAllow = split.sunAllow;
         row.hd = split.hd;
@@ -997,6 +1040,17 @@
 
     row.absent = Math.max(0, round2(row.monthDays - row.paidDays));
     row.overtimeHours = Math.max(0, num(row.overtimeHours) || 0);
+    if (row.paidDays <= 0 || row.gross <= 0) {
+      row.workingDays = 0;
+      row.sunAllow = 0;
+      row.hd = 0;
+      row.overtimeHours = 0;
+    } else if (!row._otEdited && s.otCapByWorkingDays !== false) {
+      const realisticOtCap = maxRealisticOtForWorkingDays(row.workingDays, row.paidDays, s.maxOtHours);
+      if (row.overtimeHours > realisticOtCap) {
+        row.overtimeHours = realisticOtCap;
+      }
+    }
     row.manualAmount = num(row.manualAmount);
     row.advance = Math.max(0, num(row.advance) || 0);
 
@@ -1124,7 +1178,8 @@
     // Audit flags for easy filtering
     const flags = [];
     if (!row.masterMatched) flags.push('Missing in Employee Master');
-    if (!row.gross || !row.basic || row.paidDays <= 0) flags.push('Basic/Gross/Days 0 (Off Roll)');
+    if (!row.gross || !row.basic) flags.push('Basic/Gross/Days 0 (Off Roll)');
+    else if (row.paidDays <= 0) flags.push((row.manualAmount > 0 && row.manualAmount < (s.smartOffRollBelow || 3500)) ? 'Small Amount Off Roll (100% Diff · ₹0 PF/ESIC)' : 'Basic/Gross/Days 0 (Off Roll)');
     if (hasPf && row.pfEmployee === 0 && row.earnBasic > 0) flags.push('PF Exempt');
     if (row.manualAmount !== null && row.totalGross > row.manualAmount) flags.push('Total Gross > Manual');
     const otCap = maxRealisticOtForWorkingDays(row.workingDays, row.paidDays, s.maxOtHours);
@@ -1456,7 +1511,7 @@
       else if (grossBonusFactor > 0) tgFormula += `+ROUND(P${xlRow}*${grossBonusFactor},0)`;
       tgFormula += `+ROUND((J${xlRow}/${otDiv})*N${xlRow},0),0))`;
       setFormula('Q', tgFormula, r.totalGross);
-      setFormula('S', s.clampNegativeDiff ? `MAX(0,R${xlRow}-Q${xlRow})` : `(R${xlRow}-Q${xlRow})`, r.diffAmount);
+      setFormula('S', s.clampNegativeDiff ? `MAX(0,R${xlRow}-Q${xlRow})` : `R${xlRow}-Q${xlRow}`, r.diffAmount);
 
       const hasPf = validId(r.pfNo);
       let effPfMode = r.pfMode && r.pfMode !== 'AUTO' ? r.pfMode : (hasPf ? s.pfDefaultMode : 'NONE');
@@ -1569,7 +1624,7 @@
       setFormula('AB', `IF(OR(U${xlRow}<=0,O${xlRow}<=0),0,ROUND(Y${xlRow}+Z${xlRow}+AA${xlRow},0))`, r.totalGross);
 
       // AD: Diff. Amount = Manual Amount (AC) - Total Gross (AB)
-      setFormula('AD', s.clampNegativeDiff ? `MAX(0,AC${xlRow}-AB${xlRow})` : `(AC${xlRow}-AB${xlRow})`, r.diffAmount);
+      setFormula('AD', s.clampNegativeDiff ? `MAX(0,AC${xlRow}-AB${xlRow})` : `AC${xlRow}-AB${xlRow}`, r.diffAmount);
 
       // AE: PF@12% & AJ: PF@13% (Employer)
       const hasPf = validId(r.pfNo);
@@ -2511,13 +2566,33 @@
 
   function hydrateSheetRows(sh) {
     if (!sh || !Array.isArray(sh.rows)) return sh;
+    if (sh.settings && sh.settings._v2CleanDiff !== true) {
+      sh.settings.clampNegativeDiff = false;
+      sh.settings._v2CleanDiff = true;
+    }
     const s = settingsOf(sh.settings);
+    sh.settings = Object.assign({}, sh.settings || {}, s, { _v2CleanDiff: true });
     sh.rows.forEach(r => {
       if (!r) return;
       r.category = canonicalizeCardCategory(r.category) || 'OTHER';
       r.cat1 = r.category;
       if (r.cardShiftedFrom) r.cardShiftedFrom = canonicalizeCardCategory(r.cardShiftedFrom) || r.cardShiftedFrom;
-      if (r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)) || r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined) {
+      const maxOtAllowed = maxRealisticOtForWorkingDays(r.workingDays, r.paidDays, s.maxOtHours);
+      const needsHeal = !r._attendanceEdited && !r._otEdited && (
+        (r.paidDays > 0 && (Number(r.overtimeHours) || 0) > maxOtAllowed) ||
+        (r.manualAmount !== null && r.manualAmount > 0 && (Number(r.totalGross) || 0) > r.manualAmount) ||
+        (r.manualAmount > 0 && s.smallOffRollCutoff > 0 && r.manualAmount < s.smallOffRollCutoff && (Number(r.paidDays) || 0) > 0)
+      );
+      if (needsHeal && !r.isUncoded && !isUncodedOrTempCode(r.empId)) {
+        const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
+        r.paidDays = d.paidDays;
+        r.workingDays = d.workingDays;
+        r.sunAllow = d.sunAllow;
+        r.hd = d.hd || 0;
+        r.overtimeHours = d.overtimeHours;
+        r._attendancePartsLocked = false;
+        recalculateRow(r, s);
+      } else if (r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)) || r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined || (r.diffAmount < 0 && r.totalGross <= (r.manualAmount || 0))) {
         recalculateRow(r, s);
       }
     });
@@ -2617,7 +2692,11 @@
       const raw = JSON.parse(localStorage.getItem(STORAGE_SHEETS_KEY) || '{}');
       if (raw && typeof raw === 'object') {
         state.sheets = raw;
-        Object.keys(state.sheets).forEach(k => hydrateSheetRows(state.sheets[k]));
+        const keys = Object.keys(state.sheets);
+        keys.forEach(k => hydrateSheetRows(state.sheets[k]));
+        if (keys.length) {
+          try { localStorage.setItem(STORAGE_SHEETS_KEY, JSON.stringify(state.sheets)); } catch (_) {}
+        }
       }
     } catch (_) {}
     try {
@@ -3274,11 +3353,13 @@
         row._attendanceEdited = true;
         row._attendancePartsLocked = false;
         row.paidDays = Math.max(0, Math.min(monthDays, Number(row.paidDays) || 0));
-        const sp = splitPaidDays(row.paidDays, row.hd || 0);
+        const sp = splitPaidDays(row.paidDays, null, s.holidayDays);
         row.sunAllow = sp.sunAllow;
+        row.hd = sp.hd;
         row.workingDays = sp.workingDays;
       } else if (field === 'overtimeHours') {
         row._attendanceEdited = true;
+        row._otEdited = true;
         row.overtimeHours = Math.max(0, Number(row.overtimeHours) || 0);
       } else if (field === 'manualAmount' || (!row._attendanceEdited && (field === 'basic' || field === 'hra' || field === 'gross' || field === 'monthDays'))) {
         const rowSettings = Object.assign({}, s, { monthDays });
@@ -3496,6 +3577,7 @@
         r.paidDays = Math.max(0, Math.min(r.monthDays || s.monthDays, num(value) || 0));
       } else if (action === 'overtimeHours') {
         r._attendanceEdited = true;
+        r._otEdited = true;
         r.overtimeHours = Math.max(0, num(value) || 0);
       } else if (action === 'pfMode') r.pfMode = text(value) || 'AUTO';
       else if (action === 'esiMode') r.esiMode = text(value) || 'AUTO';
@@ -3668,9 +3750,15 @@
       if (pullAdvances && ck && num(advMap[ck]) !== null) {
         r.advance = round0(advMap[ck]);
       }
-      const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
-      r.paidDays = d.paidDays;
-      r.overtimeHours = d.overtimeHours;
+      if (!r._attendanceEdited) {
+        const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
+        r.paidDays = d.paidDays;
+        r.workingDays = d.workingDays;
+        r.sunAllow = d.sunAllow;
+        r.hd = d.hd || 0;
+        r.overtimeHours = d.overtimeHours;
+        r._attendancePartsLocked = false;
+      }
       recalculateRow(r, s);
     });
 
@@ -3684,6 +3772,42 @@
     );
   }
 
+  function applyHolidayDaysToActiveSheet(rawHoliday) {
+    const sh = activeSheet();
+    if (!sh) return;
+    pushUndoSnapshot();
+    const hdVal = Math.min(15, Math.max(0, round2(num(rawHoliday) || 0)));
+    const s = settingsOf(Object.assign({}, sh.settings || {}, { holidayDays: hdVal }));
+    sh.settings = s;
+    if ($('mcsTopHoliday')) $('mcsTopHoliday').value = String(hdVal);
+    if ($('mcsSetHolidayDays')) $('mcsSetHolidayDays').value = String(hdVal);
+    (sh.rows || []).forEach(r => {
+      if (r.isUncoded || isUncodedOrTempCode(r.empId)) {
+        recalculateRow(r, s);
+        return;
+      }
+      if (!r._attendanceEdited) {
+        const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
+        r.paidDays = d.paidDays;
+        r.workingDays = d.workingDays;
+        r.sunAllow = d.sunAllow;
+        r.hd = d.hd || 0;
+        r.overtimeHours = d.overtimeHours;
+        r._attendancePartsLocked = false;
+      } else {
+        const sp = splitPaidDays(r.paidDays, null, hdVal);
+        r.sunAllow = sp.sunAllow;
+        r.hd = sp.hd;
+        r.workingDays = sp.workingDays;
+        r._attendancePartsLocked = false;
+      }
+      recalculateRow(r, s);
+    });
+    render();
+    scheduleSyncActiveSheet();
+    setNotice(`Holiday (HD) = ${hdVal} apply ho gaya — Paid Days ke andar Working Days se adjust hua hai taaki Total Gross Manual se zyada na ho.`, 'ok');
+  }
+
   function applySettingsFromDrawer() {
     const sh = activeSheet();
     if (!sh) return;
@@ -3691,6 +3815,7 @@
     const s = settingsOf({
       month: ($('mcsSetMonth') && $('mcsSetMonth').value) || sh.month,
       monthDays: $('mcsSetMonthDays') ? $('mcsSetMonthDays').value : sh.settings.monthDays,
+      holidayDays: $('mcsSetHolidayDays') ? $('mcsSetHolidayDays').value : ($('mcsTopHoliday') ? $('mcsTopHoliday').value : sh.settings.holidayDays),
       maxOtHours: $('mcsSetMaxOt') ? $('mcsSetMaxOt').value : sh.settings.maxOtHours,
       bonusMode: $('mcsSetBonusMode') ? $('mcsSetBonusMode').value : sh.settings.bonusMode,
       bonusRate: $('mcsSetBonusRate') ? $('mcsSetBonusRate').value : sh.settings.bonusRate,
@@ -3698,10 +3823,14 @@
       pfDefaultMode: $('mcsSetPfMode') ? $('mcsSetPfMode').value : sh.settings.pfDefaultMode,
       esiBase: $('mcsSetEsiBase') ? $('mcsSetEsiBase').value : sh.settings.esiBase,
       otCapByWorkingDays: $('mcsSetOtCapByWd') ? !!$('mcsSetOtCapByWd').checked : sh.settings.otCapByWorkingDays,
+      smallOffRollCutoff: $('mcsSetSmallOffRoll') ? $('mcsSetSmallOffRoll').value : sh.settings.smallOffRollCutoff,
+      smartOffRollBelow: $('mcsSetSmartOffRoll') ? $('mcsSetSmartOffRoll').value : sh.settings.smartOffRollBelow,
+      clampNegativeDiff: $('mcsSetClampDiff') ? !!$('mcsSetClampDiff').checked : sh.settings.clampNegativeDiff,
       officeStaffPfMin: $('mcsSetStaffPfMin') ? $('mcsSetStaffPfMin').value : sh.settings.officeStaffPfMin,
       officeStaffPfMax: $('mcsSetStaffPfMax') ? $('mcsSetStaffPfMax').value : sh.settings.officeStaffPfMax,
       officeStaffPfBandPct: $('mcsSetStaffPfBand') ? $('mcsSetStaffPfBand').value : sh.settings.officeStaffPfBandPct
     });
+    s._v2CleanDiff = true;
     sh.settings = s;
     (sh.rows || []).forEach(r => {
       r.monthDays = s.monthDays;
@@ -4495,14 +4624,19 @@
         categories.map(c => `<option value="${esc(c)}"${c === state.categoryFilter ? ' selected' : ''}>${esc(c)}</option>`).join('');
     }
 
+    if ($('mcsTopHoliday')) $('mcsTopHoliday').value = String(s.holidayDays || 0);
     if ($('mcsSetMonth')) $('mcsSetMonth').value = s.month;
     if ($('mcsSetMonthDays')) $('mcsSetMonthDays').value = s.monthDays;
+    if ($('mcsSetHolidayDays')) $('mcsSetHolidayDays').value = String(s.holidayDays || 0);
     if ($('mcsSetMaxOt')) $('mcsSetMaxOt').value = s.maxOtHours;
     if ($('mcsSetBonusMode')) $('mcsSetBonusMode').value = s.bonusMode;
     if ($('mcsSetBonusRate')) $('mcsSetBonusRate').value = s.bonusRate;
     if ($('mcsSetOtDivisor')) $('mcsSetOtDivisor').value = s.otDivisor;
     if ($('mcsSetPfMode')) $('mcsSetPfMode').value = s.pfDefaultMode;
     if ($('mcsSetEsiBase')) $('mcsSetEsiBase').value = s.esiBase;
+    if ($('mcsSetSmallOffRoll')) $('mcsSetSmallOffRoll').value = String(s.smallOffRollCutoff);
+    if ($('mcsSetSmartOffRoll')) $('mcsSetSmartOffRoll').value = String(s.smartOffRollBelow);
+    if ($('mcsSetClampDiff')) $('mcsSetClampDiff').checked = s.clampNegativeDiff === true;
     if ($('mcsSetOtCapByWd')) $('mcsSetOtCapByWd').checked = s.otCapByWorkingDays !== false;
     if ($('mcsSetStaffPfMin')) $('mcsSetStaffPfMin').value = s.officeStaffPfMin;
     if ($('mcsSetStaffPfMax')) $('mcsSetStaffPfMax').value = s.officeStaffPfMax;
@@ -5510,8 +5644,12 @@
 
         <div class="mcs-toolbar">
           <div class="mcs-toolbar-left">
-            <input id="mcsSearch" class="mcs-input" style="width:200px" placeholder="Search ID, Name, PF, ESI, C7...">
+            <input id="mcsSearch" class="mcs-input" style="width:190px" placeholder="Search ID, Name, PF, ESI, C7...">
             <select id="mcsCatFilter" class="mcs-select"></select>
+            <label style="display:inline-flex;align-items:center;gap:5px;padding:0 8px;height:32px;background:#fef3c7;border:1px solid #f59e0b;border-radius:8px;font-size:12px;font-weight:700;color:#92400e" title="Is mahine ke Holidays (HD) daalein — Paid Days ke andar hi adjust honge">
+              <span>Holiday (HD)</span>
+              <input id="mcsTopHoliday" type="number" min="0" max="15" step="0.5" value="0" style="width:46px;height:24px;border:1px solid #d97706;border-radius:5px;padding:0 4px;font-weight:800;text-align:center;background:#fff;color:#111827">
+            </label>
             <div class="mcs-seg" role="group" aria-label="Filter rows by status">
               <button type="button" class="mcs-seg-btn active" data-status="ALL">All</button>
               <button type="button" class="mcs-seg-btn" data-status="ONROLL">Onroll</button>
@@ -5613,6 +5751,10 @@
               <input id="mcsSetMonthDays" type="number" min="28" max="31">
             </div>
             <div class="mcs-field">
+              <label>Holidays (HD)</label>
+              <input id="mcsSetHolidayDays" type="number" min="0" max="15" step="0.5" value="0" title="On-roll Paid Days ke andar HD adjust hota hai">
+            </div>
+            <div class="mcs-field">
               <label>Max OT Hours</label>
               <input id="mcsSetMaxOt" type="number" min="0" max="100">
             </div>
@@ -5659,9 +5801,21 @@
               <label>Office Staff PF Guard (±% vs Prev)</label>
               <input id="mcsSetStaffPfBand" type="number" min="0" max="50" step="1" title="0 = off, default 12%">
             </div>
+            <div class="mcs-field">
+              <label>Direct Off-Roll Below (₹)</label>
+              <input id="mcsSetSmallOffRoll" type="number" min="0" max="5000" step="100" value="1500" title="Isse kam amount (90, 500, 700) seedha Off Roll + 100% Diff">
+            </div>
+            <div class="mcs-field">
+              <label>Smart Off-Roll Check Below (₹)</label>
+              <input id="mcsSetSmartOffRoll" type="number" min="0" max="10000" step="100" value="3500" title="3500 se niche sirf tabhi On Roll jab >= 2 working days fit ho sakein">
+            </div>
             <div class="mcs-field" style="display:flex;align-items:center;gap:6px;padding-top:18px">
               <input id="mcsSetOtCapByWd" type="checkbox" checked style="width:16px;height:16px">
               <label for="mcsSetOtCapByWd" style="margin:0;cursor:pointer">Cap OT by Working Days</label>
+            </div>
+            <div class="mcs-field" style="display:flex;align-items:center;gap:6px;padding-top:18px">
+              <input id="mcsSetClampDiff" type="checkbox" style="width:16px;height:16px">
+              <label for="mcsSetClampDiff" style="margin:0;cursor:pointer">Clamp Diff ≥ 0 (MAX 0)</label>
             </div>
             <div class="mcs-field" style="display:flex;gap:8px">
               <button type="button" id="mcsApplyFormulaBtn" class="mcs-btn mcs-btn-primary">Apply &amp; Recalculate</button>
@@ -5870,6 +6024,15 @@
       render();
     };
     if ($('mcsViewPreset')) $('mcsViewPreset').onchange = e => applyColumnPreset(e.target.value);
+    if ($('mcsTopHoliday')) {
+      $('mcsTopHoliday').onchange = e => applyHolidayDaysToActiveSheet(e.target.value);
+      $('mcsTopHoliday').addEventListener('keydown', e => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          applyHolidayDaysToActiveSheet(e.target.value);
+        }
+      });
+    }
     document.querySelectorAll('.mcs-seg-btn').forEach(btn => {
       btn.onclick = () => {
         state.statusFilter = btn.dataset.status;
