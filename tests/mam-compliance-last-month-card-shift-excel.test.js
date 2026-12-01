@@ -91,7 +91,7 @@ test('Card shift rule: Employee in Master Card 01 placed under C7/Card 7 in Mam 
 test('Last month PF & ESIC deduction rules apply accurately while absent/left & 0-day employees get strictly ₹0', () => {
   const master = [
     { emp_id: '00101', name: 'ANIL CAP', pf_no: 'PF101', esi_no: 'ESI101', cat2: 'CARD NO.1', basic: 22000, gross: 28000 },
-    { emp_id: '00102', name: 'VIJAY EXEMPT', pf_no: 'PF102', esi_no: 'ESI102', cat2: 'CARD NO.2', basic: 14000, gross: 17000 },
+    { emp_id: '00102', name: 'VIJAY EXEMPT', pf_no: 'NA', esi_no: 'NA', cat2: 'CARD NO.2', basic: 14000, gross: 17000 },
     { emp_id: '00103', name: 'RAJU FULL GROSS_ESI', pf_no: 'PF103', esi_no: 'ESI103', cat2: 'CARD NO.3', basic: 18000, gross: 23000 },
     { emp_id: '00104', name: 'LEFT WORKER MANOJ', pf_no: 'PF104', esi_no: 'ESI104', cat2: 'CARD NO.4', basic: 15000, gross: 18000 },
     { emp_id: '00105', name: 'ZERO DAY SURESH', pf_no: 'PF105', esi_no: 'ESI105', cat2: 'CARD NO.5', basic: 15000, gross: 18000 }
@@ -106,7 +106,7 @@ test('Last month PF & ESIC deduction rules apply accurately while absent/left & 
   const prevRefRows = [
     ['Employee ID', 'Name of employee', 'PF NO', 'ESI NO', 'Basic', 'Gross Total Salary', 'Month Of Days', 'Paid Days', 'Earn Basic', 'Total Gross salary', 'PF@12%', 'ESIC @0.75%', 'Remarks'],
     ['00101', 'ANIL CAP', 'PF101', 'ESI101', 22000, 28000, 30, 30, 22000, 29833, 1800, 165, 'onroll'],
-    ['00102', 'VIJAY EXEMPT', 'PF102', 'ESI102', 14000, 17000, 30, 30, 14000, 18166, 0, 0, 'onroll'],
+    ['00102', 'VIJAY EXEMPT', 'NA', 'NA', 14000, 17000, 30, 30, 14000, 18166, 0, 0, 'onroll'],
     ['00103', 'RAJU FULL GROSS_ESI', 'PF103', 'ESI103', 18000, 23000, 30, 30, 18000, 24500, 2160, 184, 'onroll'],
     ['00104', 'LEFT WORKER MANOJ', 'PF104', 'ESI104', 15000, 18000, 30, 30, 15000, 19250, 1800, 113, 'onroll'],
     ['00105', 'ZERO DAY SURESH', 'PF105', 'ESI105', 15000, 18000, 30, 30, 15000, 19250, 1800, 113, 'onroll']
@@ -212,7 +212,7 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
   const storageMap = new Map();
   storageMap.set('AroraTextilesEmployeeMasterV3', JSON.stringify([
     { emp_id: '00101', name: 'RAKESH VERMA', pf_no: 'PF101', esi_no: 'ESI101', cat2: 'CARD NO. 1', basic: 22000, gross: 28000 },
-    { emp_id: '00102', name: 'VIJAY EXEMPT', pf_no: 'PF102', esi_no: 'ESI102', cat2: 'CARD NO.2', basic: 14000, gross: 17000 },
+    { emp_id: '00102', name: 'VIJAY EXEMPT', pf_no: 'NA', esi_no: 'NA', cat2: 'CARD NO.2', basic: 14000, gross: 17000 },
     { emp_id: '00104', name: 'ABSENT MANOJ', pf_no: 'PF104', esi_no: 'ESI104', cat2: 'CARD NO.4', basic: 15000, gross: 18000 }
   ]));
 
@@ -225,7 +225,7 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
       updatedAt: new Date().toISOString(),
       rows: [
         { empId: '00101', name: 'RAKESH VERMA', pfNo: 'PF101', esiNo: 'ESI101', category: 'CARD NO. 1', basic: 22000, gross: 28000, paidDays: 30, earnBasic: 22000, totalGross: 29833, pfMode: 'CAP_15000', esiMode: 'EARN_BASIC', pfEmployee: 1800, esiEmployee: 165, remarks: 'onroll' },
-        { empId: '00102', name: 'VIJAY EXEMPT', pfNo: 'PF102', esiNo: 'ESI102', category: 'CARD NO.2', basic: 14000, gross: 17000, paidDays: 30, earnBasic: 14000, totalGross: 18166, pfMode: 'NONE', esiMode: 'NONE', pfEmployee: 0, esiEmployee: 0, remarks: 'onroll' },
+        { empId: '00102', name: 'VIJAY EXEMPT', pfNo: 'NA', esiNo: 'NA', category: 'CARD NO.2', basic: 14000, gross: 17000, paidDays: 30, earnBasic: 14000, totalGross: 18166, pfMode: 'NONE', esiMode: 'NONE', pfEmployee: 0, esiEmployee: 0, remarks: 'onroll' },
         { empId: '00104', name: 'ABSENT MANOJ', pfNo: 'PF104', esiNo: 'ESI104', category: 'CARD NO.4', basic: 15000, gross: 18000, paidDays: 30, earnBasic: 15000, totalGross: 19250, pfMode: 'FULL_12', esiMode: 'EARN_BASIC', pfEmployee: 1800, esiEmployee: 113, remarks: 'onroll' }
       ]
     }
@@ -580,4 +580,143 @@ test('Human-brain <3500 off-roll, top-bar Holiday (HD) inside Paid Days, honest 
   assert.equal(holBijay.hd, 2);
   assert.equal(holBijay.workingDays + holBijay.sunAllow + holBijay.hd, holBijay.paidDays);
   assert.ok(holBijay.diffAmount >= 0 && holBijay.totalGross <= holBijay.manualAmount);
+});
+
+test('Strict PF/ESIC rule (26303 RAMAWADH): valid PF/ESIC No ALWAYS deducts on active days; NA/missing strictly ₹0 even after last-month/hydration/sync', async () => {
+  const realMaster = JSON.parse(fs.readFileSync(path.join(ROOT, 'data/employee_master.json'), 'utf8'));
+  const ramawadhMaster = realMaster.find(e => String(e.emp_id) === '26303');
+  assert.ok(ramawadhMaster && studio.validId(ramawadhMaster.pf_no) && studio.validId(ramawadhMaster.esi_no), '26303 RAMAWADH must have PF & ESI numbers in real master');
+
+  const testMaster = [
+    ramawadhMaster,
+    { emp_id: '90001', name: 'NO PF WORKER', pf_no: 'NA', esi_no: '2707000001', cat2: 'CARD NO 01', basic: 15120, hra: 5880, gross: 21000 },
+    { emp_id: '90002', name: 'NO ESI WORKER', pf_no: '100999999999', esi_no: 'NA', cat2: 'CARD NO 01', basic: 15120, hra: 5880, gross: 21000 },
+    { emp_id: '90003', name: 'NO STATUTORY WORKER', pf_no: 'NA', esi_no: 'NA', cat2: 'CARD NO 01', basic: 15120, hra: 5880, gross: 21000 }
+  ];
+
+  // Simulate dirty Last Month sheet where 26303 had pf=0 & esic=0 (e.g. before PF No was entered or legacy NONE mode)
+  const prevRef = [
+    ['Employee ID', 'Name of employee', 'PF NO', 'ESI NO', 'Basic', 'Gross Total Salary', 'Month Of Days', 'Paid Days', 'Earn Basic', 'Total Gross salary', 'PF@12%', 'ESIC @0.75%', 'Remarks'],
+    ['26303', 'RAMAWADH', '100688456519', '2707477058', 25000, 25000, 30, 15, 10870, 13400, 0, 0, 'onroll'],
+    ['90001', 'NO PF WORKER', 'NA', '2707000001', 15120, 21000, 30, 20, 10080, 14000, 0, 76, 'onroll'],
+    ['90002', 'NO ESI WORKER', '100999999999', 'NA', 15120, 21000, 30, 20, 10080, 14000, 1210, 0, 'onroll']
+  ];
+  const prevProfiles = studio.parseReferenceMatrix(prevRef, 'Main Sheet', 'OCT_2026_COMPLIANCE.xlsx');
+  assert.notEqual(prevProfiles.byCode['26303'].pfMode, 'NONE', 'Valid PF No must never auto-learn NONE from last month pf=0');
+  assert.notEqual(prevProfiles.byCode['26303'].esiMode, 'NONE', 'Valid ESI No must never auto-learn NONE from last month esic=0');
+
+  // Even if an old saved sheet object explicitly carried pfMode: 'NONE' / esiMode: 'NONE' onto 26303, generateComplianceRows heals it!
+  const poisonedProfiles = studio.buildProfilesFromComplianceSheet({
+    month: '2026-10',
+    rows: [
+      { empId: '26303', name: 'RAMAWADH', pfNo: 'NA', esiNo: 'NA', paidDays: 10, earnBasic: 7246, pfEmployee: 0, esiEmployee: 0, pfMode: 'NONE', esiMode: 'NONE' }
+    ]
+  });
+  const mamRows = studio.parseMamMatrix([
+    ['CARD NO 01', 'EMP NAME', 'EMP AMOUNT'],
+    ['26303', 'RAMAWADH RAJBHAR', 6415],
+    ['90001', 'NO PF WORKER', 14000],
+    ['90002', 'NO ESI WORKER', 14000],
+    ['90003', 'NO STATUTORY WORKER', 14000]
+  ], 'Sheet1', 'NOV_2026_MAM.xlsx');
+
+  const generated = studio.generateComplianceRows(mamRows, testMaster, {
+    settings: { month: '2026-11', monthDays: 30 },
+    profiles: poisonedProfiles
+  });
+
+  const gRam = generated.find(r => r.empId === '26303');
+  const gNoPf = generated.find(r => r.empId === '90001');
+  const gNoEsi = generated.find(r => r.empId === '90002');
+  const gNoStat = generated.find(r => r.empId === '90003');
+
+  assert.equal(gRam.pfNo, '100688456519');
+  assert.equal(gRam.esiNo, '2707477058');
+  assert.ok(gRam.paidDays > 0 && gRam.earnBasic > 0);
+  assert.notEqual(gRam.pfMode, 'NONE');
+  assert.notEqual(gRam.esiMode, 'NONE');
+  assert.equal(gRam.pfEmployee, studio.round0(gRam.earnBasic * 0.12), '26303 MUST deduct 12% PF');
+  assert.equal(gRam.esiEmployee, studio.round0(gRam.earnBasic * 0.0075), '26303 MUST deduct 0.75% ESIC');
+
+  assert.equal(gNoPf.pfEmployee, 0, 'Worker without PF No MUST get ₹0 PF');
+  assert.ok(gNoPf.esiEmployee > 0, 'Worker with ESI No MUST deduct ESIC');
+  assert.ok(gNoEsi.pfEmployee > 0, 'Worker with PF No MUST deduct PF');
+  assert.equal(gNoEsi.esiEmployee, 0, 'Worker without ESI No MUST get ₹0 ESIC');
+  assert.equal(gNoStat.pfEmployee, 0, 'Worker without PF/ESI MUST get ₹0 PF');
+  assert.equal(gNoStat.esiEmployee, 0, 'Worker without PF/ESI MUST get ₹0 ESIC');
+
+  // Even forcing FULL_12 / EARN_BASIC onto NA worker must keep ₹0 PF & ₹0 ESIC
+  gNoStat.pfMode = 'FULL_12';
+  gNoStat.esiMode = 'EARN_BASIC';
+  studio.recalculateRow(gNoStat, { month: '2026-11', monthDays: 30 });
+  assert.equal(gNoStat.pfEmployee, 0);
+  assert.equal(gNoStat.esiEmployee, 0);
+
+  // Verify browser hydration auto-heals a stale saved sheet where 26303 had pfNo:'NA' / pfMode:'NONE'
+  const studioSrc = fs.readFileSync(path.join(ROOT, 'mam-compliance-excel-studio.js'), 'utf8');
+  const elements = new Map();
+  function makeEl(tag, id) {
+    return {
+      tagName: String(tag || 'DIV').toUpperCase(), id: id || '', className: '', style: {}, dataset: {}, children: [], value: '', disabled: false, textContent: '',
+      classList: { add() {}, remove() {}, toggle() {}, contains() { return false; } },
+      addEventListener() {}, querySelector() { return null; }, querySelectorAll() { return []; },
+      appendChild(child) { this.children.push(child); if (child && child.id) elements.set(child.id, child); return child; },
+      remove() {}, click() {},
+      set innerHTML(html) {
+        this._innerHTML = String(html || '');
+        for (const m of this._innerHTML.matchAll(/id="([^"]+)"/g)) {
+          if (!elements.has(m[1])) elements.set(m[1], makeEl('DIV', m[1]));
+        }
+      },
+      get innerHTML() { return this._innerHTML || ''; }
+    };
+  }
+  const body = makeEl('BODY', '');
+  const head = makeEl('HEAD', '');
+  const storageMap = new Map();
+  storageMap.set('AroraTextilesEmployeeMasterV3', JSON.stringify(testMaster));
+  storageMap.set('ATPL_ComplianceSheets_V1', JSON.stringify({
+    '2026-11': {
+      id: '2026-11',
+      month: '2026-11',
+      mamFile: 'NOV_MAM.xlsx',
+      settings: { month: '2026-11', monthDays: 30 },
+      rows: [
+        { uid: 'r_ram', empId: '26303', name: 'RAMAWADH', category: 'Card no.01', basic: 21739, hra: 3261, gross: 25000, monthDays: 30, workingDays: 6, sunAllow: 1, hd: 0, paidDays: 7, overtimeHours: 0, earnBasic: 5072, totalGross: 6255, manualAmount: 6415, pfNo: 'NA', esiNo: '2707477058', pfMode: 'NONE', esiMode: 'AUTO', pfEmployee: 0, esiEmployee: 38 },
+        { uid: 'r_npf', empId: '90001', name: 'NO PF WORKER', category: 'Card no.01', basic: 15120, hra: 5880, gross: 21000, monthDays: 30, workingDays: 18, sunAllow: 2, hd: 0, paidDays: 20, overtimeHours: 0, earnBasic: 10080, totalGross: 14000, manualAmount: 14000, pfNo: '100STALE', esiNo: '2707000001', pfMode: 'FULL_12', esiMode: 'EARN_BASIC', pfEmployee: 1210, esiEmployee: 76 }
+      ]
+    }
+  }));
+  const sandbox = {
+    console, Math, Date, JSON, Set, Map, RegExp, Object, Array, Number, String, Boolean, Promise, URL, Blob, Uint8Array,
+    XLSX,
+    localStorage: { getItem: k => (storageMap.has(k) ? storageMap.get(k) : null), setItem: (k, v) => storageMap.set(k, String(v)), removeItem: k => storageMap.delete(k) },
+    sessionStorage: { getItem: () => null, setItem() {} },
+    setTimeout, clearTimeout,
+    addEventListener() {}, removeEventListener() {},
+    fetch: () => Promise.resolve({ ok: false, json: () => Promise.resolve({}) }),
+    document: { readyState: 'complete', head, body, getElementById: id => elements.get(id) || null, createElement: tag => makeEl(tag, ''), querySelector: sel => (sel === '.content' ? body : null), querySelectorAll: () => [], addEventListener() {} }
+  };
+  sandbox.window = sandbox; sandbox.self = sandbox; sandbox.globalThis = sandbox;
+  vm.runInNewContext(studioSrc, sandbox);
+
+  const healedSheet = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-11'];
+  const hRam = healedSheet.rows.find(r => r.empId === '26303');
+  const hNpf = healedSheet.rows.find(r => r.empId === '90001');
+  assert.equal(hRam.pfNo, '100688456519', 'Hydration must sync 26303 PF No from Master');
+  assert.equal(hRam.pfMode, 'AUTO', 'Hydration must heal stale NONE PF rule when PF No exists');
+  assert.equal(hRam.pfEmployee, 609, 'Hydration must calculate ₹609 PF for 26303');
+  assert.equal(hRam.esiEmployee, 38, 'Hydration must calculate ₹38 ESIC for 26303');
+  assert.equal(hNpf.pfNo, 'NA', 'Hydration must drop stale PF No if Master says NA');
+  assert.equal(hNpf.pfEmployee, 0, 'Hydration must zero PF when Master has NA');
+
+  // Verify Excel formulas match 26303 PF/ESIC 1:1
+  const wb = studio.buildComplianceWorkbook(XLSX, [hRam, hNpf], { month: '2026-11', monthDays: 30 }, { mamFile: 'NOV_MAM.xlsx' });
+  const wsMain = wb.Sheets['Main Sheet'];
+  assert.equal(wsMain['AE2'].v, 609);
+  assert.ok(wsMain['AE2'].f && wsMain['AE2'].f.includes('ROUND('));
+  assert.equal(wsMain['AF2'].v, 38);
+  assert.ok(wsMain['AF2'].f && wsMain['AF2'].f.includes('ROUND('));
+  assert.equal(wsMain['AE3'].v, 0);
+  assert.equal(wsMain['AE3'].f, '0');
 });

@@ -575,14 +575,18 @@
       const explicitPfRule = text(idx.pfRule >= 0 ? a[idx.pfRule] : '').toUpperCase();
       const explicitEsiRule = text(idx.esiRule >= 0 ? a[idx.esiRule] : '').toUpperCase();
 
+      const refHasPf = validId(pfNo);
+      const refHasEsi = validId(esiNo);
       const capPf = round0(Math.min(15000, eb) * 0.12);
       const fullPf = round0(eb * 0.12);
       const grossPf = round0(tg * 0.12);
       let pfMode = 'AUTO';
-      if (['FULL_12', 'CAP_15000', 'GROSS_12', 'NONE'].includes(explicitPfRule)) {
+      if (['FULL_12', 'CAP_15000', 'GROSS_12'].includes(explicitPfRule)) {
         pfMode = explicitPfRule;
+      } else if (explicitPfRule === 'NONE') {
+        pfMode = refHasPf ? 'AUTO' : 'NONE';
       } else if (paid > 0 && eb > 0) {
-        if (pf === 0) pfMode = 'NONE';
+        if (pf === 0) pfMode = refHasPf ? 'AUTO' : 'NONE';
         else if (eb > 15000 && Math.abs(pf - capPf) <= 3 && Math.abs(pf - fullPf) > 10) pfMode = 'CAP_15000';
         else if (tg > eb && Math.abs(pf - grossPf) <= 3 && Math.abs(pf - fullPf) > 10) pfMode = 'GROSS_12';
         else if (pf > 0) pfMode = 'FULL_12';
@@ -591,10 +595,12 @@
       const ebEsi = round0(eb * 0.0075);
       const tgEsi = round0(tg * 0.0075);
       let esiMode = 'AUTO';
-      if (['EARN_BASIC', 'TOTAL_GROSS', 'NONE'].includes(explicitEsiRule)) {
+      if (['EARN_BASIC', 'TOTAL_GROSS'].includes(explicitEsiRule)) {
         esiMode = explicitEsiRule;
+      } else if (explicitEsiRule === 'NONE') {
+        esiMode = refHasEsi ? 'AUTO' : 'NONE';
       } else if (paid > 0 && eb > 0) {
-        if (esic === 0) esiMode = 'NONE';
+        if (esic === 0) esiMode = refHasEsi ? 'AUTO' : 'NONE';
         else if (tg > eb && Math.abs(esic - tgEsi) <= 3 && Math.abs(esic - ebEsi) > 3) esiMode = 'TOTAL_GROSS';
         else if (esic > 0) esiMode = 'EARN_BASIC';
       }
@@ -651,9 +657,12 @@
       const pf = Number(r.pfEmployee) || 0;
       const esic = Number(r.esiEmployee) || 0;
 
+      const refHasPf = validId(r.pfNo);
+      const refHasEsi = validId(r.esiNo);
       let pfMode = text(r.pfMode).toUpperCase() || 'AUTO';
+      if (pfMode === 'NONE' && refHasPf && !r._pfModeEdited) pfMode = 'AUTO';
       if (pfMode === 'AUTO' && paid > 0 && eb > 0) {
-        if (pf === 0) pfMode = 'NONE';
+        if (pf === 0) pfMode = refHasPf ? 'AUTO' : 'NONE';
         else {
           const capPf = round0(Math.min(s.pfCap || 15000, eb) * s.pfRate);
           const fullPf = round0(eb * s.pfRate);
@@ -665,8 +674,9 @@
       }
 
       let esiMode = text(r.esiMode).toUpperCase() || 'AUTO';
+      if (esiMode === 'NONE' && refHasEsi && !r._esiModeEdited) esiMode = 'AUTO';
       if (esiMode === 'AUTO' && paid > 0 && eb > 0) {
-        if (esic === 0) esiMode = 'NONE';
+        if (esic === 0) esiMode = refHasEsi ? 'AUTO' : 'NONE';
         else if (tg > eb && Math.abs(esic - round0(tg * s.esiRate)) <= 3 && Math.abs(esic - round0(eb * s.esiRate)) > 3) esiMode = 'TOTAL_GROSS';
         else esiMode = 'EARN_BASIC';
       }
@@ -1181,6 +1191,7 @@
     if (!row.gross || !row.basic) flags.push('Basic/Gross/Days 0 (Off Roll)');
     else if (row.paidDays <= 0) flags.push((row.manualAmount > 0 && row.manualAmount < (s.smartOffRollBelow || 3500)) ? 'Small Amount Off Roll (100% Diff · ₹0 PF/ESIC)' : 'Basic/Gross/Days 0 (Off Roll)');
     if (hasPf && row.pfEmployee === 0 && row.earnBasic > 0) flags.push('PF Exempt');
+    if (hasEsi && row.esiEmployee === 0 && row.earnBasic > 0) flags.push('ESIC Exempt');
     if (row.manualAmount !== null && row.totalGross > row.manualAmount) flags.push('Total Gross > Manual');
     const otCap = maxRealisticOtForWorkingDays(row.workingDays, row.paidDays, s.maxOtHours);
     if (s.otCapByWorkingDays !== false && row.paidDays > 0 && row.overtimeHours > otCap) {
@@ -1240,8 +1251,12 @@
         hra = Math.max(0, round0(gross - basic));
       }
 
-      const pfNo = text(emp && (emp.pf_no || emp.pfNo)) || text(prof && prof.pfNo) || 'NA';
-      const esiNo = text(emp && (emp.esi_no || emp.esiNo)) || text(prof && prof.esiNo) || 'NA';
+      const pfNo = emp
+        ? (validId(emp.pf_no || emp.pfNo) ? text(emp.pf_no || emp.pfNo) : 'NA')
+        : (validId(prof && prof.pfNo) ? text(prof.pfNo) : 'NA');
+      const esiNo = emp
+        ? (validId(emp.esi_no || emp.esiNo) ? text(emp.esi_no || emp.esiNo) : 'NA')
+        : (validId(prof && prof.esiNo) ? text(prof.esiNo) : 'NA');
 
       // Card shift rule: If Mam sheet places employee under an explicit Card / Work Location (e.g. CARD NO 01 / C7),
       // shift employee directly to standardized "Card no.01" / Mam location instead of forcing Master's old Card.
@@ -1320,8 +1335,18 @@
         totalGross: 0,
         manualAmount: m.manualAmount === null ? 0 : round0(m.manualAmount),
         diffAmount: 0,
-        pfMode: (prof && prof.pfMode && !(prof.pfMode === 'CAP_15000' && isOfficeStaffRow({ department, designation, cat1, category }))) ? prof.pfMode : 'AUTO',
-        esiMode: (prof && prof.esiMode) || 'AUTO',
+        pfMode: (() => {
+          if (!validId(pfNo)) return 'NONE';
+          let mPf = (prof && prof.pfMode && !(prof.pfMode === 'CAP_15000' && isOfficeStaffRow({ department, designation, cat1, category }))) ? prof.pfMode : 'AUTO';
+          if (mPf === 'NONE') mPf = 'AUTO';
+          return mPf;
+        })(),
+        esiMode: (() => {
+          if (!validId(esiNo)) return 'NONE';
+          let mEsi = (prof && prof.esiMode) || 'AUTO';
+          if (mEsi === 'NONE') mEsi = 'AUTO';
+          return mEsi;
+        })(),
         prevPfEmployee: prof ? (Number(prof.prevPf) || 0) : 0,
         prevEsiEmployee: prof ? (Number(prof.prevEsi) || 0) : 0,
         prevPfMode: (prof && prof.pfMode) || '',
@@ -2572,18 +2597,60 @@
     }
     const s = settingsOf(sh.settings);
     sh.settings = Object.assign({}, sh.settings || {}, s, { _v2CleanDiff: true });
+    const emps = getEmployeeMasterList();
+    const master = emps.length ? indexEmployeeMaster(emps) : null;
     sh.rows.forEach(r => {
       if (!r) return;
       r.category = canonicalizeCardCategory(r.category) || 'OTHER';
       r.cat1 = r.category;
       if (r.cardShiftedFrom) r.cardShiftedFrom = canonicalizeCardCategory(r.cardShiftedFrom) || r.cardShiftedFrom;
+      const isUnc = !!(r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)));
+      let statChanged = false;
+      if (!isUnc && master) {
+        const ck = codeKey(r.empId);
+        const emp = (ck && master.byCode[ck]) || null;
+        if (emp) {
+          if (!r._pfNoEdited) {
+            const nextPfNo = validId(emp.pf_no || emp.pfNo) ? text(emp.pf_no || emp.pfNo) : 'NA';
+            if (nextPfNo !== (validId(r.pfNo) ? text(r.pfNo) : 'NA')) {
+              r.pfNo = nextPfNo;
+              r.masterMatched = true;
+              statChanged = true;
+            }
+          }
+          if (!r._esiNoEdited) {
+            const nextEsiNo = validId(emp.esi_no || emp.esiNo) ? text(emp.esi_no || emp.esiNo) : 'NA';
+            if (nextEsiNo !== (validId(r.esiNo) ? text(r.esiNo) : 'NA')) {
+              r.esiNo = nextEsiNo;
+              r.masterMatched = true;
+              statChanged = true;
+            }
+          }
+        }
+      }
+      if (!isUnc) {
+        const hasPf = validId(r.pfNo);
+        const hasEsi = validId(r.esiNo);
+        if (hasPf && r.pfMode === 'NONE' && !r._pfModeEdited) {
+          r.pfMode = 'AUTO';
+          statChanged = true;
+        }
+        if (hasEsi && r.esiMode === 'NONE' && !r._esiModeEdited) {
+          r.esiMode = 'AUTO';
+          statChanged = true;
+        }
+        if (!hasPf && (Number(r.pfEmployee) || 0) > 0) statChanged = true;
+        if (!hasEsi && (Number(r.esiEmployee) || 0) > 0) statChanged = true;
+        if (hasPf && (Number(r.paidDays) || 0) > 0 && (Number(r.earnBasic) || 0) > 0 && (Number(r.gross) || 0) > 0 && (Number(r.pfEmployee) || 0) === 0 && r.pfMode !== 'NONE') statChanged = true;
+        if (hasEsi && (Number(r.paidDays) || 0) > 0 && (Number(r.earnBasic) || 0) > 0 && (Number(r.gross) || 0) > 0 && (Number(r.esiEmployee) || 0) === 0 && r.esiMode !== 'NONE') statChanged = true;
+      }
       const maxOtAllowed = maxRealisticOtForWorkingDays(r.workingDays, r.paidDays, s.maxOtHours);
       const needsHeal = !r._attendanceEdited && !r._otEdited && (
         (r.paidDays > 0 && (Number(r.overtimeHours) || 0) > maxOtAllowed) ||
         (r.manualAmount !== null && r.manualAmount > 0 && (Number(r.totalGross) || 0) > r.manualAmount) ||
         (r.manualAmount > 0 && s.smallOffRollCutoff > 0 && r.manualAmount < s.smallOffRollCutoff && (Number(r.paidDays) || 0) > 0)
       );
-      if (needsHeal && !r.isUncoded && !isUncodedOrTempCode(r.empId)) {
+      if (needsHeal && !isUnc) {
         const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
         r.paidDays = d.paidDays;
         r.workingDays = d.workingDays;
@@ -2592,7 +2659,7 @@
         r.overtimeHours = d.overtimeHours;
         r._attendancePartsLocked = false;
         recalculateRow(r, s);
-      } else if (r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)) || r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined || (r.diffAmount < 0 && r.totalGross <= (r.manualAmount || 0))) {
+      } else if (statChanged || isUnc || r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined || (r.diffAmount < 0 && r.totalGross <= (r.manualAmount || 0))) {
         recalculateRow(r, s);
       }
     });
@@ -2894,6 +2961,23 @@
         };
       } catch (_) {}
     }
+    const syncActiveSheetMasterStatutory = () => {
+      const sh = activeSheet();
+      if (!sh || !Array.isArray(sh.rows) || !sh.rows.length) return;
+      const before = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee].join('|')).join(';');
+      hydrateSheetRows(sh);
+      const after = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee].join('|')).join(';');
+      if (before !== after) {
+        render();
+        scheduleSyncActiveSheet();
+      }
+    };
+    if (typeof root.BroadcastChannel !== 'undefined') {
+      try {
+        const emBc = new root.BroadcastChannel('atpl_em_realtime_sync');
+        emBc.onmessage = () => setTimeout(syncActiveSheetMasterStatutory, 50);
+      } catch (_) {}
+    }
     root.addEventListener('storage', e => {
       if (e.key === 'ATPL_TRIGGER_EVENT' && e.newValue) {
         try {
@@ -2901,7 +2985,11 @@
           if (ev && ev.action && ev.action.indexOf('compliance_sheet') === 0) pullRemoteSheets();
         } catch (_) {}
       }
+      if (e.key === 'AroraTextilesEmployeeMasterV3' || e.key === 'ATPL_EM_REALTIME_SIGNAL') {
+        setTimeout(syncActiveSheetMasterStatutory, 50);
+      }
     });
+    setTimeout(syncActiveSheetMasterStatutory, 1200);
     root.addEventListener('focus', () => pullRemoteSheets());
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) pullRemoteSheets();
@@ -3059,9 +3147,27 @@
         r.prevPfMode = prof.pfMode || '';
         r.prevEsiMode = prof.esiMode || '';
         if (prof.pfMode && prof.pfMode !== 'AUTO') {
-          r.pfMode = (isOfficeStaffRow(r) && !isManishaJuneja(r) && prof.pfMode === 'CAP_15000') ? 'AUTO' : prof.pfMode;
+          if (prof.pfMode === 'NONE' && validId(r.pfNo)) {
+            if (!r._pfModeEdited) r.pfMode = 'AUTO';
+          } else {
+            r.pfMode = (isOfficeStaffRow(r) && !isManishaJuneja(r) && prof.pfMode === 'CAP_15000') ? 'AUTO' : prof.pfMode;
+          }
+        } else if (validId(r.pfNo) && r.pfMode === 'NONE' && !r._pfModeEdited) {
+          r.pfMode = 'AUTO';
         }
-        if (prof.esiMode && prof.esiMode !== 'AUTO') r.esiMode = prof.esiMode;
+        if (prof.esiMode && prof.esiMode !== 'AUTO') {
+          if (prof.esiMode === 'NONE' && validId(r.esiNo)) {
+            if (!r._esiModeEdited) r.esiMode = 'AUTO';
+          } else {
+            r.esiMode = prof.esiMode;
+          }
+        } else if (validId(r.esiNo) && r.esiMode === 'NONE' && !r._esiModeEdited) {
+          r.esiMode = 'AUTO';
+        }
+      } else if (!r._pfModeEdited && validId(r.pfNo) && r.pfMode === 'NONE') {
+        r.pfMode = 'AUTO';
+      } else if (!r._esiModeEdited && validId(r.esiNo) && r.esiMode === 'NONE') {
+        r.esiMode = 'AUTO';
         updated++;
       }
       recalculateRow(r, s);
@@ -3330,7 +3436,22 @@
       row._remarksEdited = true;
       row.remarks = text(rawVal) || 'onroll';
     } else if (['pfMode', 'esiMode'].includes(field)) {
-      row[field] = text(rawVal) || 'AUTO';
+      const nextMode = text(rawVal) || 'AUTO';
+      row[field] = nextMode;
+      if (field === 'pfMode') row._pfModeEdited = (nextMode !== 'AUTO');
+      if (field === 'esiMode') row._esiModeEdited = (nextMode !== 'AUTO');
+    } else if (field === 'pfNo' || field === 'esiNo') {
+      const cleanedStat = validId(rawVal) ? text(rawVal) : 'NA';
+      row[field] = cleanedStat;
+      if (field === 'pfNo') {
+        row._pfNoEdited = true;
+        if (validId(cleanedStat) && row.pfMode === 'NONE' && !row._pfModeEdited) row.pfMode = 'AUTO';
+        if (!validId(cleanedStat) && !row._pfModeEdited) row.pfMode = 'NONE';
+      } else {
+        row._esiNoEdited = true;
+        if (validId(cleanedStat) && row.esiMode === 'NONE' && !row._esiModeEdited) row.esiMode = 'AUTO';
+        if (!validId(cleanedStat) && !row._esiModeEdited) row.esiMode = 'NONE';
+      }
     } else if (['basic', 'hra', 'gross', 'monthDays', 'workingDays', 'sunAllow', 'hd', 'paidDays', 'overtimeHours', 'manualAmount', 'advance'].includes(field)) {
       const parsed = num(rawVal);
       row[field] = parsed === null ? 0 : parsed;
@@ -3579,8 +3700,13 @@
         r._attendanceEdited = true;
         r._otEdited = true;
         r.overtimeHours = Math.max(0, num(value) || 0);
-      } else if (action === 'pfMode') r.pfMode = text(value) || 'AUTO';
-      else if (action === 'esiMode') r.esiMode = text(value) || 'AUTO';
+      } else if (action === 'pfMode') {
+        r.pfMode = text(value) || 'AUTO';
+        r._pfModeEdited = (r.pfMode !== 'AUTO');
+      } else if (action === 'esiMode') {
+        r.esiMode = text(value) || 'AUTO';
+        r._esiModeEdited = (r.esiMode !== 'AUTO');
+      }
       else if (action === 'remarks') { r._remarksEdited = true; r.remarks = text(value) || 'onroll'; }
       else if (action === 'hold') r.paymentHold = !!value;
       recalculateRow(r, s);
@@ -3719,8 +3845,12 @@
         r.empId = cleanCode(emp.emp_id || r.empId);
         r.name = text(emp.name) || r.name;
         r.father = text(emp.father) || r.father;
-        r.pfNo = text(emp.pf_no) || r.pfNo || 'NA';
-        r.esiNo = text(emp.esi_no) || r.esiNo || 'NA';
+        if (!r._pfNoEdited) r.pfNo = validId(emp.pf_no || emp.pfNo) ? text(emp.pf_no || emp.pfNo) : 'NA';
+        if (!r._esiNoEdited) r.esiNo = validId(emp.esi_no || emp.esiNo) ? text(emp.esi_no || emp.esiNo) : 'NA';
+        if (validId(r.pfNo) && r.pfMode === 'NONE' && !r._pfModeEdited) r.pfMode = 'AUTO';
+        if (!validId(r.pfNo) && !r._pfModeEdited) r.pfMode = 'NONE';
+        if (validId(r.esiNo) && r.esiMode === 'NONE' && !r._esiModeEdited) r.esiMode = 'AUTO';
+        if (!validId(r.esiNo) && !r._esiModeEdited) r.esiMode = 'NONE';
         r.gender = text(emp.gender) || r.gender;
         r.designation = text(emp.desig) || r.designation;
         r.department = text(emp.dept) || r.department;
@@ -3742,9 +3872,12 @@
         r.accountNo = text(emp.account_no) || r.accountNo;
         const mGross = num(emp.gross || emp.new_gross);
         const mBasic = num(emp.basic);
+        const mHra = num(emp.hra);
         if (mGross && mGross > 0) r.gross = round0(mGross);
         if (mBasic && mBasic > 0) r.basic = round0(mBasic);
         else if (r.gross > 0 && !r.basic) r.basic = round0(r.gross / 1.15);
+        if (mHra !== null && mHra >= 0 && mBasic > 0 && !r._salaryPartsEdited) r.hra = round0(mHra);
+        else if (r.gross > 0 && !r._salaryPartsEdited) r.hra = Math.max(0, round0(r.gross - r.basic));
         r.masterMatched = true;
       }
       if (pullAdvances && ck && num(advMap[ck]) !== null) {
