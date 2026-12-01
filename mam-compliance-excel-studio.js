@@ -71,6 +71,21 @@
     if (!c) return '';
     return /^\d+$/.test(c) ? (c.replace(/^0+/, '') || '0') : c;
   }
+  function isUncodedOrTempCode(v) {
+    const raw = text(v);
+    if (!raw) return true;
+    const compact = raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (!compact) return true;
+    if (/^0+$/.test(compact)) return true;
+    if ([
+      'NA', 'NIL', 'NONE', 'NULL', 'NEW', 'NOCODE', 'WITHOUTCODE',
+      'NOCARD', 'WITHOUTCARD', 'UNCODED', 'CASUAL', 'ADHOC', 'DAILY',
+      'DUMMY', 'NOTAVAILABLE', 'PENDING', 'UNASSIGNED', 'BLANK'
+    ].includes(compact)) return true;
+    if (/^(TEMP|TMP|TEMPORARY|TEMPNO|TMPCODE)/.test(compact)) return true;
+    if (/^(WITHOUTCODE|NOCODE|WITHOUTCARD|NOCARD)\d*$/.test(compact)) return true;
+    return false;
+  }
   function num(v) {
     if (typeof v === 'number') return Number.isFinite(v) ? v : null;
     const s = text(v).replace(/[₹,\s]/g, '');
@@ -539,7 +554,7 @@
       const a = rows[r] || [];
       const empId = cleanCode(idx.id >= 0 ? a[idx.id] : '');
       const empName = text(idx.name >= 0 ? a[idx.name] : '');
-      if (!empId || /^(total|grand total)$/i.test(empName)) continue;
+      if (!empId || isUncodedOrTempCode(empId) || /^(total|grand total)$/i.test(empName)) continue;
       const basic = num(idx.basic >= 0 ? a[idx.basic] : 0) || 0;
       const gross = num(idx.gross >= 0 ? a[idx.gross] : 0) || 0;
       const md = num(idx.monthDays >= 0 ? a[idx.monthDays] : 31) || 31;
@@ -671,12 +686,13 @@
         esiMode,
         remarks: text(r.remarks)
       };
-      const ck = codeKey(p.empId);
+      const uncoded = isUncodedOrTempCode(p.empId);
+      const ck = uncoded ? '' : codeKey(p.empId);
       if (ck && !profiles.byCode[ck]) {
         profiles.byCode[ck] = p;
         profiles.count++;
       }
-      const nk = nameKey(p.name);
+      const nk = uncoded ? '' : nameKey(p.name);
       if (nk && !profiles.byName[nk]) profiles.byName[nk] = p;
       profiles.list.push(p);
     });
@@ -692,10 +708,9 @@
     const cardShifts = [];
 
     cur.forEach(r => {
-      const ck = codeKey(r.empId);
-      const nk = nameKey(r.name);
+      const uncoded = !!(r.isUncoded || isUncodedOrTempCode(r.empId));
+      const ck = uncoded ? '' : codeKey(r.empId);
       if (ck) curCodes.add(ck);
-      if (nk) curNames.add(nk);
       if (r.cardShiftedFrom) {
         cardShifts.push({
           empId: r.empId,
@@ -730,9 +745,8 @@
         : Object.values(prevProfiles.byCode || {});
       list.forEach(p => {
         if (!p) return;
-        const ck = codeKey(p.empId);
-        const nk = nameKey(p.name);
-        const isPresent = (ck && curCodes.has(ck)) || (nk && curNames.has(nk));
+        const ck = isUncodedOrTempCode(p.empId) ? '' : codeKey(p.empId);
+        const isPresent = !!(ck && curCodes.has(ck));
         if (!isPresent) {
           skippedAbsent.push({
             empId: p.empId,
@@ -751,7 +765,7 @@
               : 'Not in Mam Sheet (Absent) — ₹0'
           });
         } else {
-          const curRow = cur.find(r => (ck && codeKey(r.empId) === ck) || (nk && nameKey(r.name) === nk));
+          const curRow = cur.find(r => !r.isUncoded && !isUncodedOrTempCode(r.empId) && ck && codeKey(r.empId) === ck);
           if (curRow) {
             matched.push({
               empId: curRow.empId,
@@ -896,6 +910,59 @@
   function recalculateRow(row, settings) {
     const s = settingsOf(settings);
     row.monthDays = Math.max(1, num(row.monthDays) || s.monthDays || 31);
+
+    const isUncoded = !!(row.isUncoded || (text(row.empId) && isUncodedOrTempCode(row.empId)));
+    if (isUncoded) {
+      row.isUncoded = true;
+      row.empId = 'WITHOUT CODE';
+      row.masterMatched = false;
+      row.isDuplicate = false;
+      row.pfNo = 'NA';
+      row.esiNo = 'NA';
+      row.basic = 0;
+      row.hra = 0;
+      row.gross = 0;
+      row.workingDays = 0;
+      row.sunAllow = 0;
+      row.hd = 0;
+      row.paidDays = 0;
+      row.absent = row.monthDays;
+      row.overtimeHours = 0;
+      row.earnBasic = 0;
+      row.earnHra = 0;
+      row.grossEarned = 0;
+      row.earnedBonus = 0;
+      row.otAmount = 0;
+      row.totalGross = 0;
+      row.manualAmount = num(row.manualAmount);
+      row.diffAmount = row.manualAmount === null
+        ? 0
+        : (s.clampNegativeDiff ? Math.max(0, round0(row.manualAmount)) : round0(row.manualAmount));
+      row.pfMode = 'NONE';
+      row.esiMode = 'NONE';
+      row.pfLocked4200 = false;
+      row.pfBandApplied = false;
+      row.pfBandLower = 0;
+      row.pfBandUpper = 0;
+      row.pfWage = 0;
+      row.pfEmployee = 0;
+      row.pfEmployer = 0;
+      row.esiWage = 0;
+      row.esiEmployee = 0;
+      row.esiEmployer = 0;
+      row.advance = 0;
+      row.totalDeduction = 0;
+      row.netPayable = 0;
+      if (!row._remarksEdited) {
+        row.remarks = 'off roll';
+      }
+      const uFlags = ['Without Code (100% Diff · ₹0 PF/ESIC)'];
+      if (row.cardShiftedFrom) uFlags.push('Card Shifted: ' + row.cardShiftedFrom + ' → ' + row.category);
+      row.flags = uFlags;
+      row.status = 'REVIEW';
+      return row;
+    }
+
     row.basic = Math.max(0, num(row.basic) || 0);
     const hasExplicitHra = row.hra !== undefined && row.hra !== null && row.hra !== '';
     if (row._salaryPartsEdited) {
@@ -1081,19 +1148,25 @@
 
     const codeCounts = {};
     (mamRows || []).forEach(m => {
+      if (isUncodedOrTempCode(m.code)) return;
       const ck = codeKey(m.code);
       if (ck) codeCounts[ck] = (codeCounts[ck] || 0) + 1;
     });
 
     // Strictly iterate ONLY Mam sheet employees — any employee from last month who is absent this month is NEVER added.
     return (mamRows || []).map((m, idx) => {
-      const rawCk = codeKey(m.code);
-      const nk = nameKey(m.name);
-      const emp = (rawCk && master.byCode[rawCk]) || (nk && master.byName[nk]) || null;
-      const prof = (rawCk && profiles.byCode && profiles.byCode[rawCk]) || (nk && profiles.byName && profiles.byName[nk]) || null;
+      const rawCodeCleaned = cleanCode(m.code);
+      const isUncoded = isUncodedOrTempCode(m.code);
+      const rawCk = isUncoded ? '' : codeKey(m.code);
+      // STRICT RULE: Never assign an Employee Code or match Master / Last Month PF-ESIC by name when Mam Code is blank/TEMP/NA/NO CODE
+      // or when a coded employee isn't found by exact Employee Code.
+      const emp = (!isUncoded && rawCk && master.byCode[rawCk]) || null;
+      const prof = (!isUncoded && rawCk && profiles.byCode && profiles.byCode[rawCk]) || null;
 
-      const empId = cleanCode(emp && (emp.emp_id || emp.employee_id || emp.code)) || cleanCode(prof && prof.empId) || cleanCode(m.code);
-      const ck = codeKey(empId) || rawCk;
+      const empId = isUncoded
+        ? 'WITHOUT CODE'
+        : (cleanCode(emp && (emp.emp_id || emp.employee_id || emp.code)) || cleanCode(prof && prof.empId) || rawCodeCleaned);
+      const ck = isUncoded ? '' : (codeKey(empId) || rawCk);
 
       const empGross = num(emp && (emp.gross || emp.new_gross));
       const empBasic = num(emp && emp.basic);
@@ -1148,14 +1221,18 @@
       const ifsc = text(emp && emp.ifsc) || '';
       const accountNo = text(emp && (emp.account_no || emp.accountNo)) || '';
 
-      const advAmt = (s.autoPullAdvance && ck && num(advanceMap[ck]) !== null) ? round0(advanceMap[ck]) : 0;
-      const derived = deriveDaysAndOt(m.manualAmount, basic, gross, s);
+      const advAmt = (!isUncoded && s.autoPullAdvance && ck && num(advanceMap[ck]) !== null) ? round0(advanceMap[ck]) : 0;
+      const derived = isUncoded
+        ? { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 }
+        : deriveDaysAndOt(m.manualAmount, basic, gross, s);
 
       const row = {
         uid: 'r_' + idx + '_' + (ck || 'nocode'),
         _index: idx,
         empId,
-        name: text(emp && emp.name) || text(m.name) || text(prof && prof.name),
+        rawMamCode: rawCodeCleaned,
+        isUncoded,
+        name: isUncoded ? text(m.name) : (text(emp && emp.name) || text(m.name) || text(prof && prof.name)),
         mamName: text(m.name),
         father,
         dob,
@@ -1208,8 +1285,8 @@
         bankName,
         ifsc,
         accountNo,
-        masterMatched: !!emp,
-        isDuplicate: !!(rawCk && codeCounts[rawCk] > 1),
+        masterMatched: !isUncoded && !!emp,
+        isDuplicate: !isUncoded && !!(rawCk && codeCounts[rawCk] > 1),
         source: m.source || ''
       };
       return recalculateRow(row, s);
@@ -2285,6 +2362,7 @@
     nameKey,
     cleanCode,
     codeKey,
+    isUncodedOrTempCode,
     num,
     round0,
     round2,
@@ -2439,7 +2517,7 @@
       r.category = canonicalizeCardCategory(r.category) || 'OTHER';
       r.cat1 = r.category;
       if (r.cardShiftedFrom) r.cardShiftedFrom = canonicalizeCardCategory(r.cardShiftedFrom) || r.cardShiftedFrom;
-      if (r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined) {
+      if (r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)) || r.hra === undefined || r.workingDays === undefined || r.earnHra === undefined || r.earnedBonus === undefined || r.otAmount === undefined) {
         recalculateRow(r, s);
       }
     });
@@ -2889,9 +2967,13 @@
     let zeroDayCount = 0;
 
     sh.rows.forEach(r => {
+      if (r.isUncoded || isUncodedOrTempCode(r.empId)) {
+        recalculateRow(r, s);
+        zeroDayCount++;
+        return;
+      }
       const ck = codeKey(r.empId);
-      const nk = nameKey(r.name);
-      const prof = (ck && prevProfiles.byCode && prevProfiles.byCode[ck]) || (nk && prevProfiles.byName && prevProfiles.byName[nk]) || null;
+      const prof = (ck && prevProfiles.byCode && prevProfiles.byCode[ck]) || null;
       if (prof) {
         r.prevPfEmployee = Number(prof.prevPf) || 0;
         r.prevEsiEmployee = Number(prof.prevEsi) || 0;
@@ -3216,9 +3298,18 @@
         row.mamCategoryLocked = true;
       }
       if (field === 'empId') {
-        const master = indexEmployeeMaster(getEmployeeMasterList());
-        const emp = master.byCode[codeKey(rawVal)];
-        if (emp) {
+        if (isUncodedOrTempCode(rawVal)) {
+          row.isUncoded = true;
+          row.empId = 'WITHOUT CODE';
+          row.masterMatched = false;
+          row.pfMode = 'NONE';
+          row.esiMode = 'NONE';
+        } else {
+          row.isUncoded = false;
+          row.empId = cleanCode(rawVal);
+          const master = indexEmployeeMaster(getEmployeeMasterList());
+          const emp = master.byCode[codeKey(rawVal)];
+          if (emp) {
           if (!row.name) row.name = text(emp.name);
           if (!row.father) row.father = text(emp.father);
           if (!row.dob) row.dob = text(emp.dob);
@@ -3236,6 +3327,7 @@
           if (!row.ifsc) row.ifsc = text(emp.ifsc);
           if (!row.accountNo) row.accountNo = text(emp.account_no);
           row.masterMatched = true;
+          }
         }
       }
     }
@@ -3530,9 +3622,16 @@
     let updatedCount = 0;
 
     (sh.rows || []).forEach(r => {
+      if (r.isUncoded || isUncodedOrTempCode(r.empId)) {
+        r.empId = 'WITHOUT CODE';
+        r.isUncoded = true;
+        r.masterMatched = false;
+        r.isDuplicate = false;
+        recalculateRow(r, s);
+        return;
+      }
       const ck = codeKey(r.empId);
-      const nk = nameKey(r.name);
-      const emp = (ck && master.byCode[ck]) || (nk && master.byName[nk]) || null;
+      const emp = (ck && master.byCode[ck]) || null;
       if (emp) {
         updatedCount++;
         r.empId = cleanCode(emp.emp_id || r.empId);

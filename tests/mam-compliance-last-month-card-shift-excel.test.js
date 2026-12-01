@@ -330,41 +330,132 @@ test('Formatted Excel export & end-to-end browser workflow: Auto last-month PF/E
   assert.ok(wsMain['W2'].f && wsMain['W2'].f.includes('ROUND('), 'Live Earn Basic formula preserved after styling');
   assert.ok(wsMain['X2'].f && wsMain['X2'].f.includes('ROUND('), 'Live Earn HRA formula preserved after styling');
   assert.ok(wsMain['AI4'].f && wsMain['AI4'].f.includes('SUM('), 'Grand Total Net Payable SUM formula preserved after styling');
+
+  // Verify browser Sync Master & Last Month PF/ESIC NEVER overwrite TEMP/blank code rows even when Master has same name!
+  const novCsv = [
+    'CARD NO 01,EMP NAME,EMP AMOUNT',
+    '101,RAKESH VERMA,29833',
+    'TEMP-0050,Rakesh Verma,1510',
+    ',Vijay Exempt,2200'
+  ].join('\n');
+  await elements.get('mcsMamInput').onchange({
+    target: { files: [{ name: 'NOV_2026_MAM.csv', text: async () => novCsv }] }
+  });
+  elements.get('mcsSyncMasterBtn').onclick();
+  elements.get('mcsLastMonthBtn').onclick();
+  const novSheet = JSON.parse(storageMap.get('ATPL_ComplianceSheets_V1'))['2026-11'];
+  const novUncoded = novSheet.rows.filter(r => r.empId === 'WITHOUT CODE');
+  assert.equal(novUncoded.length, 2, 'TEMP-0050 and blank rows must remain WITHOUT CODE after Sync Master & Last Month PF/ESIC');
+  assert.ok(novUncoded.every(u => u.pfEmployee === 0 && u.esiEmployee === 0 && u.totalGross === 0 && u.diffAmount === u.manualAmount && u.remarks === 'off roll'));
 });
 
-test('Screenshot Mam sheet (CARD NO 01 | EMP NAME | EMP AMOUNT): shifts Master Card 07 -> Card no.01, single Category col, zero duplicate Card filter, 1:1 Card headcount', () => {
+test('Screenshot Mam sheet (CARD NO 01 | EMP NAME | EMP AMOUNT): shifts Master Card 07 -> Card no.01, marks TEMP/blank as WITHOUT CODE with ₹0 PF/ESIC & 100% Diff', () => {
   const master = [
-    { emp_id: '26527', name: 'AJAY', cat1: 'CARD NO 07', cat2: 'CARD NO 07', basic: 26522, hra: 3978, gross: 30500 },
-    { emp_id: '26645', name: 'BIJAY MONDAL', cat1: 'CARD NO .01', cat2: 'CARD 1', basic: 18000, hra: 2700, gross: 20700 },
-    { emp_id: '26606', name: 'UMESH SINGH', cat1: 'CARD - 01', cat2: 'CARD - 01', basic: 16000, hra: 2400, gross: 18400 }
+    { emp_id: '26527', name: 'AJAY', cat1: 'CARD NO 07', cat2: 'CARD NO 07', basic: 26522, hra: 3978, gross: 30500, pf_no: '1001', esi_no: '2701' },
+    { emp_id: '26645', name: 'BIJAY MONDAL', cat1: 'CARD NO .01', cat2: 'CARD 1', basic: 18000, hra: 2700, gross: 20700, pf_no: '1002', esi_no: '2702' },
+    { emp_id: '25815', name: 'SHRAWAN', cat1: 'CARD NO 6', cat2: 'CARD NO 6', basic: 18261, hra: 2739, gross: 21000, pf_no: '102074384699', esi_no: '2707315473' },
+    { emp_id: '26606', name: 'UMESH SINGH', cat1: 'CARD - 01', cat2: 'CARD - 01', basic: 16000, hra: 2400, gross: 18400, pf_no: '1003', esi_no: '2703' }
   ];
   const mamMatrix = [
     ['CARD NO 01', 'EMP NAME', 'EMP AMOUNT'],
     ['26527', 'AJAY', 3347],
     ['26645', 'BIJAY MONDAL', 19957],
     ['TEMP-0050', 'Shrawan', 1510],
+    ['', 'Dharmendra', 7405],
     ['26606', 'UMESH SINGH', 17720]
   ];
   const parsed = studio.parseMamMatrix(mamMatrix, 'Sheet1', 'MAM_CARD_01.xlsx');
-  assert.equal(parsed.length, 4);
+  assert.equal(parsed.length, 5);
   assert.ok(parsed.every(r => r.category === 'Card no.01' && r.hasExplicitCategory));
-  const rows = studio.generateComplianceRows(parsed, master, { settings: { month: '2026-11', monthDays: 30 } });
-  assert.equal(rows.length, 4);
+
+  // Even when Last Month has 25815 SHRAWAN with active PF/ESIC, TEMP-0050 Shrawan MUST NEVER match 25815 by name!
+  const profiles = studio.buildProfilesFromComplianceSheet({
+    month: '2026-10',
+    mamFile: 'OCT_2026.xlsx',
+    rows: [
+      {
+        empId: '25815',
+        name: 'SHRAWAN',
+        pfNo: '102074384699',
+        esiNo: '2707315473',
+        category: 'Card no.06',
+        basic: 18261,
+        gross: 21000,
+        paidDays: 26,
+        earnBasic: 15826,
+        totalGross: 18200,
+        pfEmployee: 1800,
+        esiEmployee: 119
+      }
+    ]
+  });
+
+  const rows = studio.generateComplianceRows(parsed, master, {
+    settings: { month: '2026-11', monthDays: 30 },
+    profiles,
+    advanceMap: { '25815': 500 }
+  });
+  assert.equal(rows.length, 5);
+
   const ajay = rows.find(r => r.empId === '26527');
   assert.equal(ajay.category, 'Card no.01');
   assert.equal(ajay.cardShiftedFrom, 'Card no.07');
   assert.equal(ajay.mamCategoryLocked, true);
+
+  const uncodedRows = rows.filter(r => r.empId === 'WITHOUT CODE');
+  assert.equal(uncodedRows.length, 2, 'Both TEMP-0050 Shrawan and blank-code Dharmendra must become WITHOUT CODE');
+  const shrawan = uncodedRows.find(r => r.name === 'Shrawan');
+  const dharmendra = uncodedRows.find(r => r.name === 'Dharmendra');
+  assert.ok(shrawan && dharmendra);
+
+  [shrawan, dharmendra].forEach(u => {
+    assert.equal(u.empId, 'WITHOUT CODE');
+    assert.equal(u.isUncoded, true);
+    assert.equal(u.masterMatched, false);
+    assert.equal(u.isDuplicate, false);
+    assert.equal(u.category, 'Card no.01');
+    assert.equal(u.basic, 0);
+    assert.equal(u.hra, 0);
+    assert.equal(u.gross, 0);
+    assert.equal(u.paidDays, 0);
+    assert.equal(u.totalGross, 0);
+    assert.equal(u.pfEmployee, 0);
+    assert.equal(u.pfEmployer, 0);
+    assert.equal(u.esiEmployee, 0);
+    assert.equal(u.esiEmployer, 0);
+    assert.equal(u.advance, 0);
+    assert.equal(u.netPayable, 0);
+    assert.equal(u.remarks, 'off roll');
+    assert.equal(u.diffAmount, u.manualAmount);
+  });
+  assert.equal(shrawan.diffAmount, 1510);
+  assert.equal(dharmendra.diffAmount, 7405);
+
+  // Last Month audit must treat 25815 SHRAWAN as skippedAbsent rather than matching TEMP-0050 Shrawan
+  const audit = studio.computeLastMonthAudit(rows, profiles);
+  assert.equal(audit.skippedAbsentCount, 1);
+  assert.equal(audit.skippedAbsent[0].empId, '25815');
+
   assert.deepEqual([...new Set(rows.map(r => r.category))], ['Card no.01']);
   const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-11', monthDays: 30 }, { mamFile: 'MAM_CARD_01.xlsx' });
   const mainAoa = XLSX.utils.sheet_to_json(wb.Sheets['Main Sheet'], { header: 1 });
   assert.equal(mainAoa[0].length, 38);
   assert.equal(mainAoa[0].filter(h => /cat/i.test(h)).length, 1);
   assert.equal(mainAoa[0].indexOf('Category'), 11);
-  const catVals = [...new Set(mainAoa.slice(1, 5).map(r => r[11]))];
+  const shrawanXl = mainAoa.find(r => r[2] === 'Shrawan');
+  assert.equal(shrawanXl[1], 'WITHOUT CODE');
+  assert.equal(shrawanXl[27], 0);
+  assert.equal(shrawanXl[28], 1510);
+  assert.equal(shrawanXl[29], 1510);
+  assert.equal(shrawanXl[30], 0);
+  assert.equal(shrawanXl[31], 0);
+  assert.equal(shrawanXl[34], 0);
+  assert.equal(shrawanXl[37], 'off roll');
+  const catVals = [...new Set(mainAoa.slice(1, 6).map(r => r[11]))];
   assert.deepEqual(catVals, ['Card no.01']);
   const sumAoa = XLSX.utils.sheet_to_json(wb.Sheets['Category Summary'], { header: 1 });
   assert.equal(sumAoa.length, 3);
   assert.equal(sumAoa[1][1], 'Card no.01');
-  assert.equal(sumAoa[1][2], 4);
+  assert.equal(sumAoa[1][2], 5);
   assert.ok(wb.SheetNames.includes('Card no.01'));
 });
