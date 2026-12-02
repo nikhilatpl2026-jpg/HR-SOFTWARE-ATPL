@@ -470,11 +470,34 @@
         break;
       }
     }
-    // Pass B: Mam-style bottom blank-gap total row without an open multi-row contiguous block
+    // Pass B: Mam-style bottom Grand Total detection (with or without blank gap above it)
     if (grandTotalIdx < 0 && totalEvents.length > 0) {
+      var prevTotalRowSet = {};
+      for (var tPrev = 0; tPrev < totalEvents.length; tPrev++) {
+        prevTotalRowSet[totalEvents[tPrev].rowNo] = true;
+      }
+
       for (var ti2 = totalEvents.length - 1; ti2 >= 0; ti2--) {
         var ev = totalEvents[ti2];
+        var evBlockSum = round2(ev.precedingBlock.reduce(function (acc, r) { return acc + (r.total || 0); }, 0));
+        var evBlockRowSet = {};
+        ev.precedingBlock.forEach(function (r) { evBlockRowSet[r.rowNo] = true; });
+
+        var fRows = (ev.formulaInfo && ev.formulaInfo.hasFormula) ? ev.formulaInfo.targetColRows : [];
+        var referencesEarlierSubtotal = fRows.some(function (rn) { return Boolean(prevTotalRowSet[rn]) && rn !== ev.rowNo; });
+        var referencesOutsideBlock = fRows.some(function (rn) { return !evBlockRowSet[rn] && rn !== ev.rowNo; });
+        var closerToGrandThanBlock =
+          Math.abs((ev.sheetTotal || 0) - allDetailSum) < Math.abs((ev.sheetTotal || 0) - evBlockSum);
+        var isCardScaleValue =
+          activeDetailRows.length > ev.precedingBlock.length &&
+          Math.abs(allDetailSum - evBlockSum) > Math.max(tolerance, 100) &&
+          Math.abs(ev.sheetTotal || 0) >= Math.abs(allDetailSum) * 0.45 &&
+          (Math.abs(ev.sheetTotal || 0) > Math.max(Math.abs(evBlockSum) * 1.35, Math.abs(evBlockSum) + tolerance + 100) || closerToGrandThanBlock);
+
         var looksLikeBottomGrand =
+          referencesEarlierSubtotal ||
+          (referencesOutsideBlock && isCardScaleValue) ||
+          (!ev.sectionName && isCardScaleValue && (ti2 === totalEvents.length - 1 || ev.blankGapBefore >= 1)) ||
           (ev.blankGapBefore >= 1 && ev.precedingBlock.length === 0) ||
           (ev.blankGapBefore >= 1 && ev.precedingBlock.length <= 1 && (
             Math.abs(ev.sheetTotal || 0) >= Math.abs(allDetailSum) * 0.45 ||

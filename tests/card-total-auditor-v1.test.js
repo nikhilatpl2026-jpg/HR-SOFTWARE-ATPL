@@ -274,3 +274,54 @@ test('ERP wiring: index.html, erp-permission-guard-v1.js & browser DOM mount cle
   assert.equal(goCalled, 'cardtotalaudit');
   assert.ok(pageEl.innerHTML.includes('Card-Wise Sheet Total'));
 });
+
+test("detects bottom Grand Total placed directly below standalone employee row with zero blank gap (Card No. 07 Swaminath pattern)", () => {
+  // Mirrors Card No. 07 screenshot: earlier subtotals at rows 5 & 9, blank row 10, standalone 26575 Swaminath row 11 (20000),
+  // then Grand Total IMMEDIATELY on row 12 (no blank line!) summing earlier subtotals + row 11.
+  const rows = [
+    ["Code", "Card No. 7", "Loctation", "1", "2", "Days", "Salry", "Total"],
+    ["", "CARD", "", "", "", "", "", ""],
+    [26453, "Rambabu", "C7C", 1, 1, 2, 15000, 1000],
+    [25492, "Gulab Chand", "C7C", 1.5, 1.5, 3, 15000, 1500],
+    ["", "", "", "", "", "", "", 2500], // Row 5 subtotal
+    [26246, "Malti Barman", "C7W", 100, 100, 200, 2.25, 450],
+    [26246, "Malti Barman", "C7R", 1, 1, 2, 15000, 1000],
+    [26246, "Malti Barman", "C7PA", 1, "", 1, 12000, 400],
+    ["", "", "", "", "", "", "", 1850], // Row 9 subtotal
+    ["", "", "", "", "", "", "", ""],   // Blank row 10
+    [26575, "Swaminath", "", "", "", "", "", 20000], // Row 11 standalone
+    ["", "", "", "", "", "", "", 24350.02]          // Row 12 Grand Total (no blank gap!)
+  ];
+
+  // With Excel formula =SUM(H5+H9+H11)
+  const bufXlsx = buildWorkbookFromSheets([
+    {
+      name: "Card 7",
+      rows,
+      formulas: {
+        H5: { f: "SUM(H3:H4)", v: 2500 },
+        H9: { f: "SUM(H6:H8)", v: 1850 },
+        H12: { f: "SUM(H5+H9+H11)", v: 24350.02 }
+      }
+    }
+  ]);
+  const resXlsx = auditor.auditArrayBuffer(bufXlsx, { XLSX, fileName: "card7.xlsx", tolerance: 20 });
+  const cXlsx = resXlsx.cards[0];
+  assert.equal(cXlsx.softwareGrandTotal, 24350);
+  assert.equal(cXlsx.sheetGrandTotal, 24350.02);
+  assert.equal(cXlsx.grandTotalRowNo, 12);
+  assert.equal(cXlsx.grandDiff, 0.02);
+  assert.equal(cXlsx.grandStatus, "ROUNDING_OK");
+  assert.equal(cXlsx.counts.empSubErrors, 0);
+  assert.equal(cXlsx.employeeSubtotals.length, 1); // Only Malti Barman, NOT Swaminath!
+  assert.equal(cXlsx.employeeSubtotals[0].name, "Malti Barman");
+
+  // Also without Excel formula (CSV / cached values only, zero blank gap before Grand Total)
+  const bufNoFormula = buildWorkbookFromSheets([{ name: "Card 7", rows }]);
+  const resNoFormula = auditor.auditArrayBuffer(bufNoFormula, { XLSX, fileName: "card7.xlsx", tolerance: 20 });
+  const cNoF = resNoFormula.cards[0];
+  assert.equal(cNoF.sheetGrandTotal, 24350.02);
+  assert.equal(cNoF.grandTotalRowNo, 12);
+  assert.equal(cNoF.grandStatus, "ROUNDING_OK");
+  assert.equal(cNoF.counts.empSubErrors, 0);
+});
