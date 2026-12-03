@@ -122,7 +122,7 @@ test('detects exact missing Hazri date (20 vs 19) and exact missing Maal Lot No 
 
   // Excel export contains all 3 audit sheets
   const outWb = rec.buildExportWorkbook(res, XLSX);
-  assert.deepEqual(outWb.SheetNames, ['Employee_Summary', 'Date_Wise_Farak', 'Pata_Nahi_Alerts']);
+  assert.deepEqual(outWb.SheetNames, ['Employee_Summary', 'Date_Wise_Farak', 'Day_By_Day_All', 'Pata_Nahi_Alerts']);
 });
 
 test('multi-card Excel sheet selection: isolates selected Card 2 cleanly vs All Sheets', () => {
@@ -272,4 +272,56 @@ test('ERP wiring: index.html, erp-permission-guard-v1.js & browser DOM mount cle
   win.goPage('mamerpcompare');
   assert.equal(goCalled, 'mamerpcompare');
   assert.ok(elements['page-mamerpcompare'].innerHTML.includes('MAM vs ERP Sheet Matcher'));
+});
+
+test("human-brain smart checks: Date-Shift detection, Fixed Salary exclusion, Smart Card pairing & 0-overlap alert", () => {
+  // 1. Smart Card sheet pairing
+  assert.equal(rec.findBestMatchingSheet("Card No. 01", ["Card 1", "Card 2", "Card 13"]), "Card 1");
+  assert.equal(rec.findBestMatchingSheet("Card 13", ["Card No. 1", "Card No. 13"]), "Card No. 13");
+
+  // 2. Date-Shift swap detection (total equals 278 kg, shifted D5 -> D6) + Fixed Salary row + 100% SURE verdict
+  const mamBuf = buildXlsxBuffer([{
+    name: "Card No. 5",
+    rows: [
+      ["Code", "Card No. 5", "Loctation", "1", "2", "3", "4", "5", "6", "Days", "Salry", "Total"],
+      [501, "Shifted Worker", "C5W", "", "", "", "", 278, "", 278, 2.25, 625.5],
+      [502, "Supervisor Fixed", "", "", "", "", "", "", "", "", "", 20000]
+    ]
+  }]);
+  const erpBuf = buildXlsxBuffer([{
+    name: "Card 5",
+    rows: [
+      ["Employee Code", "Employee", "Machine Code", "D1", "D2", "D3", "D4", "D5", "D6", "Rate", "Total Weight", "Salary"],
+      [501, "Shifted Worker", "C5W", "", "", "", "", "", "278 (Lot: 1329)", "₹2.25 / kg", 278, 625.5]
+    ]
+  }]);
+  const res = rec.reconcileBuffers(mamBuf, erpBuf, { XLSX, mamSheet: "Card No. 5", erpSheet: "Card 5" });
+  const e501 = res.employees.find((e) => e.code === "501");
+  assert.equal(e501.maalDiff, 0);
+  assert.equal(e501.maalShifts.length, 1);
+  assert.equal(e501.maalShifts[0].mamDate, 5);
+  assert.equal(e501.maalShifts[0].erpDate, 6);
+  assert.equal(e501.maalShifts[0].lotNo, "1329");
+  assert.ok(e501.smartVerdict.includes("date shift"));
+
+  const e502 = res.employees.find((e) => e.code === "502");
+  assert.equal(e502.status, "FIXED_SALARY");
+  assert.equal(e502.isFixedSalaryOnly, true);
+
+  // Export includes Day_By_Day_All 4th sheet
+  const wb = rec.buildExportWorkbook(res, XLSX);
+  assert.deepEqual(wb.SheetNames, ["Employee_Summary", "Date_Wise_Farak", "Day_By_Day_All", "Pata_Nahi_Alerts"]);
+
+  // 3. Zero-overlap Card mismatch warning
+  const wrongErp = buildXlsxBuffer([{
+    name: "Card 9",
+    rows: [
+      ["Employee Code", "Employee", "D1", "D2", "D3", "D4", "D5", "Rate", "Total Weight", "Salary"],
+      [999, "Other Card", 1, 1, 1, 1, 1, "₹ 15,000.00", 0, 2500]
+    ]
+  }]);
+  const mismatchWarn = rec.reconcileBuffers(mamBuf, wrongErp, { XLSX });
+  assert.equal(mismatchWarn.summary.commonEmployees, 0);
+  assert.equal(mismatchWarn.sheetWarnings.length, 1);
+  assert.ok(mismatchWarn.sheetWarnings[0].includes("EK BHI Employee Code common nahi mila"));
 });
