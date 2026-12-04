@@ -1808,6 +1808,19 @@
   }
 
   // Builds a rich multi-tab Excel workbook with LIVE Excel formulas on Main Sheet & Category Tabs
+  function isRedOffRollRow(r) {
+    if (!r) return false;
+    if (r.isUncoded || text(r.empId) === 'WITHOUT CODE') return true;
+    return norm(r.remarks) === 'off roll' || (Number(r.paidDays) || 0) <= 0;
+  }
+
+  function sortRedRowsToBottom(rows) {
+    return (Array.isArray(rows) ? rows : [])
+      .map((r, idx) => ({ r, idx, red: isRedOffRollRow(r) ? 1 : 0 }))
+      .sort((a, b) => (a.red - b.red) || (a.idx - b.idx))
+      .map(x => x.r);
+  }
+
   function buildComplianceWorkbook(XLSX, rows, settings, meta) {
     const s = settingsOf(settings);
     const m = meta || {};
@@ -1845,7 +1858,7 @@
     const isCompact = exp.template === 'COMPACT_25';
     const wb = XLSX.utils.book_new();
     const used = new Set();
-    const list = (Array.isArray(rows) ? rows : []).map(r => normalizeRowExportFields(r, s));
+    const list = sortRedRowsToBottom((Array.isArray(rows) ? rows : []).map(r => normalizeRowExportFields(r, s)));
     const totals = computeTotals(list);
     const metaMap = wb.__atplMeta = {};
     const hdrRow1 = exp.includeBanner ? 3 : 1;
@@ -1895,7 +1908,7 @@
         numCols: [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23],
         dedCols: [19, 20, 21, 22],
         netCols: [23],
-        alertRows: subRows.map((r, i) => (norm(r.remarks) === 'off roll' || r.paidDays <= 0) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
+        alertRows: subRows.map((r, i) => isRedOffRollRow(r) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
       } : {
         type: 'SALARY_MAIN',
         hasHeader: true,
@@ -1905,7 +1918,7 @@
         numCols: [12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
         dedCols: [30, 31, 32, 33],
         netCols: [34],
-        alertRows: subRows.map((r, i) => (norm(r.remarks) === 'off roll' || r.paidDays <= 0) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
+        alertRows: subRows.map((r, i) => isRedOffRollRow(r) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
       };
     };
 
@@ -2090,7 +2103,7 @@
         numCols: [6, 7, 8, 9, 11, 12, 13, 14, 15],
         dedCols: [7, 12],
         netCols: [15],
-        alertRows: list.map((r, i) => (norm(r.remarks) === 'off roll' || r.paidDays <= 0) ? (i + 2) : -1).filter(n => n > 0)
+        alertRows: list.map((r, i) => isRedOffRollRow(r) ? (i + 2) : -1).filter(n => n > 0)
       };
     }
 
@@ -3370,7 +3383,7 @@
         return String(a[state.sortKey] ?? '').localeCompare(String(b[state.sortKey] ?? ''), undefined, { numeric: true, sensitivity: 'base' }) * mult;
       });
     }
-    return filtered;
+    return sortRedRowsToBottom(filtered);
   }
 
   function toggleSort(colKey) {

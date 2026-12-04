@@ -720,3 +720,61 @@ test('Strict PF/ESIC rule (26303 RAMAWADH): valid PF/ESIC No ALWAYS deducts on a
   assert.equal(wsMain['AE3'].v, 0);
   assert.equal(wsMain['AE3'].f, '0');
 });
+
+test('Excel download puts red WITHOUT CODE / off-roll rows at bottom of Main Sheet & Card tabs while preserving Card/Department filter values', () => {
+  const mixedRows = [
+    {
+      empId: 'WITHOUT CODE', isUncoded: true, name: 'Tufani', department: 'SM PALLEDAR',
+      category: 'Card no.01', pfNo: 'NA', esiNo: 'NA', paidDays: 0, monthDays: 30,
+      manualAmount: 0, diffAmount: 0, totalGross: 0, netPayable: 0, remarks: 'off roll'
+    },
+    {
+      empId: '26724', name: 'SADAK', department: 'WARE HOUSE BLENDING',
+      category: 'Card no.01', pfNo: 'PF101', esiNo: 'ES101', basic: 25043, hra: 3757, gross: 28800,
+      workingDays: 9, sunAllow: 1, hd: 0, paidDays: 10, monthDays: 30, overtimeHours: 2,
+      manualAmount: 10000, remarks: 'onroll'
+    },
+    {
+      empId: 'WITHOUT CODE', isUncoded: true, name: 'Salim', department: 'WARE HOUSE BLENDING',
+      category: 'Card no.02', pfNo: 'NA', esiNo: 'NA', paidDays: 0, monthDays: 30,
+      manualAmount: 500, diffAmount: 500, totalGross: 0, netPayable: 0, remarks: 'off roll'
+    },
+    {
+      empId: '26730', name: 'KALU KHAN', department: 'WARE HOUSE BLENDING',
+      category: 'Card no.02', pfNo: 'PF102', esiNo: 'ES102', basic: 25043, hra: 3757, gross: 28800,
+      workingDays: 2, sunAllow: 0, hd: 0, paidDays: 2, monthDays: 30, overtimeHours: 1,
+      manualAmount: 2000, remarks: 'onroll'
+    }
+  ];
+
+  const wb = studio.buildComplianceWorkbook(XLSX, mixedRows, { month: '2026-11', monthDays: 30 }, { mamFile: 'NOV_MIXED.xlsx' });
+  const mainAoa = XLSX.utils.sheet_to_json(wb.Sheets['Main Sheet'], { header: 1 });
+  // Row 0 = Header, Rows 1..2 = active black employees (26724 SADAK, 26730 KALU KHAN), Rows 3..4 = red WITHOUT CODE rows at bottom, Row 5 = GRAND TOTAL
+  assert.equal(mainAoa[1][1], '26724');
+  assert.equal(mainAoa[2][1], '26730');
+  assert.equal(mainAoa[3][1], 'WITHOUT CODE');
+  assert.equal(mainAoa[3][2], 'Tufani');
+  assert.equal(mainAoa[3][11], 'Card no.01', 'Category preserved for Card filter');
+  assert.equal(mainAoa[3][9], 'SM PALLEDAR', 'Department preserved for filter');
+  assert.equal(mainAoa[4][1], 'WITHOUT CODE');
+  assert.equal(mainAoa[4][2], 'Salim');
+  assert.equal(mainAoa[4][11], 'Card no.02', 'Category preserved for Card filter');
+  assert.equal(mainAoa[4][9], 'WARE HOUSE BLENDING', 'Department preserved for filter');
+  assert.equal(mainAoa[5][2], 'GRAND TOTAL');
+  // S.No. must be sequential 1, 2, 3, 4
+  assert.deepEqual(mainAoa.slice(1, 5).map(r => r[0]), [1, 2, 3, 4]);
+  // Alert styling metadata matches exact bottom Excel row numbers (1-indexed: header=1, black=2..3, red=4..5)
+  assert.deepEqual(wb.__atplMeta['Main Sheet'].alertRows, [4, 5]);
+
+  // Individual Category Tab (Card no.02) also puts 26730 KALU KHAN before red Salim
+  const c2Aoa = XLSX.utils.sheet_to_json(wb.Sheets['Card no.02'], { header: 1 });
+  assert.equal(c2Aoa[1][1], '26730');
+  assert.equal(c2Aoa[2][1], 'WITHOUT CODE');
+  assert.equal(c2Aoa[2][2], 'Salim');
+
+  // Verify styled XLSX bytes build & re-read cleanly with bottom red rows intact
+  const styledBytes = studio.styleComplianceWorkbookBytes(XLSX, wb);
+  const parsedBack = XLSX.read(styledBytes, { type: 'array', cellStyles: true });
+  assert.equal(parsedBack.Sheets['Main Sheet']['B4'].v, 'WITHOUT CODE');
+  assert.equal(parsedBack.Sheets['Main Sheet']['B5'].v, 'WITHOUT CODE');
+});
