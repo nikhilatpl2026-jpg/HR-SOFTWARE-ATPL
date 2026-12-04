@@ -672,3 +672,157 @@ test('V3.3 regression: zero-checkable MAM card (mamCheckableRows===0) renders pr
   assert.ok(elements['mepResults'].innerHTML.includes('25815'), 'Card 06 table must render employee 25815');
   assert.ok(elements['mepProofBar'].innerHTML.includes('500 kg'), 'Proof bar must render MAM fallback summary cleanly');
 });
+
+test('V3.4 OK status/tab & Machine tracking: OK (MAM=ERP) tab shows exact Maal+Hazri matches, Date-Wise Farak shows MAM vs ERP machine & export includes machines', async () => {
+  const mamBuf = buildXlsxBuffer([{
+    name: 'Card 13',
+    rows: [
+      ['Code', 'Card No. 13', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+      // Emp 101: 100% OK (Hazri 5=5, Maal 0=0)
+      [101, 'Perfect Ok Hazri', 'C13C', 1, 1, 1, 1, 1, 5, 18100, 3017],
+      // Emp 102: 100% OK Maal (500 kg = 500 kg)
+      [102, 'Perfect Ok Maal', 'C13W', 200, 300, '', '', '', 500, 2.25, 1125],
+      // Emp 103: Mismatch on D3 (MAM ran C13C, ERP ran C13R1 Ring Frame!) + D4 (MAM missed)
+      [103, 'Machine Diff Worker', 'C13C', 1, 1, 1.5, '', 1, 4.5, 18100, 2715],
+      // Emp 104: Fixed Salary only (NOT on ERP -> must NOT appear in OK MAM=ERP tab)
+      [104, 'Fixed Master', 'C13C', '', '', '', '', '', '', '', 25000]
+    ]
+  }]);
+  const erpBuf = buildXlsxBuffer([{
+    name: 'Card 13',
+    rows: [
+      ['#', 'Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'Shift', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+      [1, 101, 'Perfect Ok Hazri', 'C13C', 'Card', 'D', 1, 1, 1, 1, 1, '₹ 18,100.00', 0, 3017],
+      [2, 102, 'Perfect Ok Maal', 'C13W', 'Winder', 'D', '200 (Lot: 11)', '300 (Lot: 12)', '', '', '', '₹2.25 / kg', 500, 1125],
+      [3, 103, 'Machine Diff Worker', 'C13R1', 'Ring Frame', 'D', 1, 1, 1, 1, 1, '₹ 18,100.00', 0, 3017]
+    ]
+  }]);
+
+  const res = rec.reconcileBuffers(mamBuf, erpBuf, { XLSX, mamSheet: 'Card 13', erpSheet: 'Card 13' });
+  assert.equal(res.summary.okExactCount, 2);
+
+  const e103 = res.employees.find((e) => e.code === '103');
+  const d3 = e103.hazriDiffDates.find((d) => d.dateNum === 3);
+  assert.equal(d3.mamMachine, 'C13C');
+  assert.equal(d3.erpMachine, 'C13R1 (Ring Frame)');
+  assert.equal(d3.machineChanged, true);
+
+  const d4 = e103.hazriDiffDates.find((d) => d.dateNum === 4);
+  assert.equal(d4.mamMachine, 'blank (Usual: C13C)');
+  assert.equal(d4.erpMachine, 'C13R1 (Ring Frame)');
+
+  // Verify Excel export includes MAM Machine, ERP Machine & OK (MAM = ERP) status
+  const outWb = rec.buildExportWorkbook(res, XLSX);
+  assert.deepEqual(outWb.SheetNames, ['Employee_Summary', 'Date_Wise_Farak', 'Day_By_Day_All', 'Pata_Nahi_Alerts']);
+  const empAoa = XLSX.utils.sheet_to_json(outWb.Sheets['Employee_Summary'], { header: 1 });
+  assert.ok(empAoa[0].includes('MAM Machine') && empAoa[0].includes('ERP Machine'));
+  const row101 = empAoa.find((r) => r[0] === '101');
+  assert.equal(row101[row101.length - 1], 'OK (MAM = ERP)');
+  const diffAoa = XLSX.utils.sheet_to_json(outWb.Sheets['Date_Wise_Farak'], { header: 1 });
+  assert.ok(diffAoa[0].includes('MAM Machine (Us Din)') && diffAoa[0].includes('ERP Machine (Us Din)'));
+
+  // Verify browser VM UI renders OK tab, OK pills & Machine column in Date-Wise Farak
+  const code = fs.readFileSync(path.join(ROOT, 'mam-erp-reconcile-v1.js'), 'utf8');
+  const elements = {};
+  const tabBtns = [];
+  function mkEl(tag, id) {
+    const obj = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      _id: id || '',
+      get id() { return this._id; },
+      set id(v) { this._id = String(v); elements[this._id] = this; },
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(v) { this._innerHTML = String(v); },
+      textContent: '',
+      value: '',
+      disabled: false,
+      checked: true,
+      style: {},
+      children: [],
+      attrs: {},
+      classList: {
+        set: new Set(),
+        add(c) { this.set.add(c); },
+        remove(c) { this.set.delete(c); },
+        toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); },
+        contains(c) { return this.set.has(c); }
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') elements[v] = this; },
+      getAttribute(k) { return this.attrs[k] || null; },
+      appendChild(ch) { this.children.push(ch); return ch; },
+      insertBefore(ch) { this.children.push(ch); return ch; },
+      querySelectorAll(sel) {
+        if (sel === '.mep-tbtn') return tabBtns;
+        return [];
+      },
+      querySelector() { return null; }
+    };
+    return obj;
+  }
+  function registerControlsFromHtml(html) {
+    const reId = /id="([^"]+)"/g;
+    let m;
+    while ((m = reId.exec(html)) !== null) {
+      if (!elements[m[1]]) elements[m[1]] = mkEl('DIV', m[1]);
+    }
+    const reTab = /<button class="mep-tbtn[^"]*" data-tab="([^"]+)"(?: id="([^"]+)")?/g;
+    while ((m = reTab.exec(html)) !== null) {
+      const btn = (m[2] && elements[m[2]]) ? elements[m[2]] : mkEl('BUTTON');
+      btn.setAttribute('data-tab', m[1]);
+      tabBtns.push(btn);
+    }
+  }
+  elements['cat-sal'] = mkEl('DIV', 'cat-sal');
+  const pg = mkEl('DIV', 'page-mamerpcompare');
+  Object.defineProperty(pg, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = String(v); registerControlsFromHtml(this._innerHTML); }
+  });
+  elements['page-mamerpcompare'] = pg;
+  elements['arr-sal'] = mkEl('SPAN', 'arr-sal');
+  const win = {
+    document: {
+      readyState: 'complete',
+      head: mkEl('HEAD', 'head'),
+      body: mkEl('BODY', 'body'),
+      getElementById: (id) => elements[id] || null,
+      createElement: (tag) => mkEl(tag),
+      querySelector: () => mkEl('DIV'),
+      addEventListener() {}
+    },
+    XLSX,
+    goPage() { return true; },
+    setTimeout() {}
+  };
+  win.window = win;
+  win.globalThis = win;
+  vm.runInNewContext(code, win);
+  win.goPage('mamerpcompare');
+
+  elements['mepMamInput'].onchange({
+    target: { files: [{ name: 'mam.xlsx', async arrayBuffer() { return mamBuf.buffer.slice(mamBuf.byteOffset, mamBuf.byteOffset + mamBuf.byteLength); } }] }
+  });
+  elements['mepErpInput'].onchange({
+    target: { files: [{ name: 'erp.xlsx', async arrayBuffer() { return erpBuf.buffer.slice(erpBuf.byteOffset, erpBuf.byteOffset + erpBuf.byteLength); } }] }
+  });
+  await new Promise((r) => setTimeout(r, 40));
+
+  assert.equal(elements['mepOkTabBtn'].textContent, '✅ OK (MAM = ERP) (2)');
+
+  // Switch to OK (MAM = ERP) tab -> shows 101 & 102 cleanly, excludes 103 (mismatch) & 104 (fixed salary)
+  const okBtn = tabBtns.find((b) => b.getAttribute('data-tab') === 'ok');
+  okBtn.onclick();
+  assert.ok(elements['mepResults'].innerHTML.includes('Perfect Ok Hazri'));
+  assert.ok(elements['mepResults'].innerHTML.includes('Perfect Ok Maal'));
+  assert.ok(elements['mepResults'].innerHTML.includes('✅ OK (MAM = ERP)'));
+  assert.ok(!elements['mepResults'].innerHTML.includes('Machine Diff Worker'));
+  assert.ok(!elements['mepResults'].innerHTML.includes('Fixed Master'));
+
+  // Switch to Date-Wise Farak tab -> shows MAM & ERP Machine names on D3 & Alag Machine badge
+  const diffBtn = tabBtns.find((b) => b.getAttribute('data-tab') === 'datediff');
+  diffBtn.onclick();
+  assert.ok(elements['mepResults'].innerHTML.includes('Machine (MAM / ERP)'));
+  assert.ok(elements['mepResults'].innerHTML.includes('C13R1 (Ring Frame)'));
+  assert.ok(elements['mepResults'].innerHTML.includes('Alag Machine'));
+});

@@ -1042,6 +1042,7 @@
             sheets: {},
             cardTags: {},
             locs: {},
+            machines: {},
             hazriTotal: 0,
             maalTotal: 0,
             hazriRows: 0,
@@ -1059,6 +1060,8 @@
         }
         if (row.name) emp.names[row.name] = true;
         if (row.loc) emp.locs[row.loc] = true;
+        var rowMachineTag = formatMachineLabel(row.loc, row.machineName);
+        if (rowMachineTag) emp.machines[rowMachineTag] = true;
         if (row.sectionCardTag) emp.cardTags[row.sectionCardTag] = true;
         emp.sheets[row.sheetName] = true;
 
@@ -1085,6 +1088,8 @@
               sheetName: row.sheetName,
               rowNo: row.rowNo,
               loc: row.loc || row.machineName || '—',
+              machineName: row.machineName || '',
+              machine: rowMachineTag || '—',
               shift: row.shift || '',
               val: pd.sum
             });
@@ -1101,6 +1106,8 @@
                 sheetName: row.sheetName,
                 rowNo: row.rowNo,
                 loc: row.loc || row.machineName || '—',
+                machineName: row.machineName || '',
+                machine: rowMachineTag || '—',
                 rateText: row.rateText || (row.rateNum != null ? String(row.rateNum) : '')
               });
             });
@@ -1344,6 +1351,35 @@
     return pairs;
   }
 
+  function formatMachineLabel(loc, machineName) {
+    var l = cleanText(loc);
+    var m = cleanText(machineName);
+    if (l && m && normHeader(l) !== normHeader(m)) return l + ' (' + m + ')';
+    return l || m || '';
+  }
+
+  function collectDayMachineInfo(sourcesOrEntries, fallbackMachinesList) {
+    var seen = {};
+    var list = [];
+    (sourcesOrEntries || []).forEach(function (item) {
+      var locVal = item && item.loc && item.loc !== '—' ? item.loc : '';
+      var macVal = item && item.machineName ? item.machineName : '';
+      var tag = formatMachineLabel(locVal, macVal);
+      if (tag && !seen[tag]) {
+        seen[tag] = true;
+        list.push(tag);
+      }
+    });
+    if (list.length) {
+      return { activeText: list.join(', '), hasDayMachine: true };
+    }
+    var fb = (fallbackMachinesList || []).filter(Boolean);
+    return {
+      activeText: fb.length ? ('blank (Usual: ' + fb.join(', ') + ')') : '—',
+      hasDayMachine: false
+    };
+  }
+
   function formatHazriSourceProof(sources) {
     if (!sources || !sources.length) return 'blank';
     return sources.map(function (s) {
@@ -1417,6 +1453,8 @@
 
       var mOther = mamOtherAgg ? mamOtherAgg.byCode[code] : null;
       var eOther = erpOtherAgg ? erpOtherAgg.byCode[code] : null;
+      var mamMachinesList = mEmp ? Object.keys(mEmp.machines || {}) : [];
+      var erpMachinesList = eEmp ? Object.keys(eEmp.machines || {}) : [];
 
       for (var di = 0; di < allDays.length; di++) {
         var day = allDays[di];
@@ -1435,6 +1473,8 @@
         var hasUnkM = Boolean(mEmp && mEmp.unknownDays[day]);
         var hasUnkE = Boolean(eEmp && eEmp.unknownDays[day]);
 
+        var dayMamMac = collectDayMachineInfo(mHSrc.concat(mMEnt), mamMachinesList);
+        var dayErpMac = collectDayMachineInfo(eHSrc.concat(eMEnt), erpMachinesList);
         if (mH > 0 || eH > 0 || mM > 0 || eM > 0 || hasErrM || hasErrE) {
           timeline.push({
             day: day,
@@ -1442,6 +1482,8 @@
             eH: eH,
             mM: mM,
             eM: eM,
+            mamMachine: dayMamMac.activeText,
+            erpMachine: dayErpMac.activeText,
             mamHazriDetail: formatHazriSourceProof(mHSrc),
             erpHazriDetail: formatHazriSourceProof(eHSrc),
             mamMaalDetail: formatMaalSourceProof(mMEnt),
@@ -1477,6 +1519,9 @@
           var hCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE) ? 'PATA NAHI' : '100% SURE';
           var hMamProof = formatHazriSourceProof(mHSrc);
           var hErpProof = formatHazriSourceProof(eHSrc);
+          var hMamMac = collectDayMachineInfo(mHSrc, mamMachinesList);
+          var hErpMac = collectDayMachineInfo(eHSrc, erpMachinesList);
+          var hMacChanged = Boolean(hMamMac.hasDayMachine && hErpMac.hasDayMachine && normHeader(hMamMac.activeText) !== normHeader(hErpMac.activeText));
           var hRow = {
             code: code,
             name: displayName,
@@ -1489,6 +1534,9 @@
             mamDisplay: fmtNum(mH),
             erpDisplay: fmtNum(eH),
             diffDisplay: fmtSignedNum(hDelta, ''),
+            mamMachine: hMamMac.activeText,
+            erpMachine: hErpMac.activeText,
+            machineChanged: hMacChanged,
             whatMissed: hWhat,
             lotNo: '—',
             lotNote: (hOtherNote ? hOtherNote + ' | ' : '') + 'MAM [' + hMamProof + '] vs ERP [' + hErpProof + ']',
@@ -1525,6 +1573,9 @@
           var mCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE || lotInfo.lotText === 'pata nahi') ? 'PATA NAHI' : '100% SURE';
           var mMamProof = formatMaalSourceProof(mMEnt);
           var mErpProof = formatMaalSourceProof(eMEnt);
+          var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList);
+          var mErpMac = collectDayMachineInfo(eMEnt, erpMachinesList);
+          var mMacChanged = Boolean(mMamMac.hasDayMachine && mErpMac.hasDayMachine && normHeader(mMamMac.activeText) !== normHeader(mErpMac.activeText));
           var mRow = {
             code: code,
             name: displayName,
@@ -1537,6 +1588,9 @@
             mamDisplay: fmtNum(mM) + ' kg',
             erpDisplay: fmtNum(eM) + ' kg',
             diffDisplay: fmtSignedNum(mDelta, 'kg'),
+            mamMachine: mMamMac.activeText,
+            erpMachine: mErpMac.activeText,
+            machineChanged: mMacChanged,
             whatMissed: mWhat,
             lotNo: lotInfo.lotText,
             lotNote: (mOtherNote ? mOtherNote + ' | ' : '') + lotInfo.note + ' | MAM [' + mMamProof + '] vs ERP [' + mErpProof + ']',
@@ -1584,7 +1638,7 @@
 
       var smartVerdict = '';
       if (status === 'MATCHED') {
-        smartVerdict = '100% Exact Match — Hazri (' + fmtNum(mamHazri) + ') aur Maal (' + fmtNum(mamMaal) + ' kg) har date par barabar hai.';
+        smartVerdict = 'OK (MAM = ERP) — Hazri (' + fmtNum(mamHazri) + ') aur Maal (' + fmtNum(mamMaal) + ' kg) dono 100% barabar hai.';
       } else if (status === 'FIXED_SALARY') {
         smartVerdict = 'Fixed Monthly Salary (₹' + fmtNum(mEmp.fixedSalaryTotal) + ') — daily hazri sheet me nahi lagti.';
       } else if (status === 'ONLY_MAM') {
@@ -1624,6 +1678,8 @@
         erpCardTags: eEmp ? Object.keys(eEmp.cardTags) : [],
         mamLocs: mEmp ? Object.keys(mEmp.locs) : [],
         erpLocs: eEmp ? Object.keys(eEmp.locs) : [],
+        mamMachines: mamMachinesList,
+        erpMachines: erpMachinesList,
         mamHazri: mamHazri,
         erpHazri: erpHazri,
         hazriDiff: hazriDiff,
@@ -1642,7 +1698,8 @@
         timeline: timeline,
         smartVerdict: smartVerdict,
         certainty: certainty,
-        status: status
+        status: status,
+        statusLabel: status === 'MATCHED' ? 'OK' : status
       });
     }
 
@@ -1680,6 +1737,7 @@
       totalEmployees: employees.length,
       commonEmployees: commonCount,
       matchedClean: employees.filter(function (e) { return (e.status === 'MATCHED' || e.status === 'FIXED_SALARY') && !e.ambiguousDates.length; }).length,
+      okExactCount: employees.filter(function (e) { return e.status === 'MATCHED' && !e.ambiguousDates.length; }).length,
       hazriMismatchCount: employees.filter(function (e) { return e.hazriDiffDates.length > 0; }).length,
       maalMismatchCount: employees.filter(function (e) { return e.maalDiffDates.length > 0; }).length,
       onlyMamCount: employees.filter(function (e) { return e.status === 'ONLY_MAM'; }).length,
@@ -1801,6 +1859,7 @@
 
     var empRows = [[
       'Emp Code', 'Employee Name', 'MAM Sheets', 'ERP Sheets',
+      'MAM Machine', 'ERP Machine',
       'MAM Hazri', 'ERP Hazri', 'Hazri Farak (ERP - MAM)', 'Hazri Farak Dates',
       'MAM Maal (kg)', 'ERP Maal (kg)', 'Maal Farak (ERP - MAM kg)', 'Maal Farak Dates',
       'Chhoota Lot No', 'Human Diagnosis / Smart Summary', 'Certainty', 'Status'
@@ -1811,38 +1870,40 @@
         e.name + (e.nameMismatch ? ' [ERP: ' + e.erpName + ']' : ''),
         e.mamSheets.join(', ') || '—',
         e.erpSheets.join(', ') || '—',
+        (e.mamMachines && e.mamMachines.join(', ')) || '—',
+        (e.erpMachines && e.erpMachines.join(', ')) || '—',
         e.mamHazri,
         e.erpHazri,
         e.hazriDiff,
-        e.hazriDiffDates.map(function (d) { return 'D' + d.dateNum + ' (' + d.whatMissed + ')'; }).join('; ') || 'All Matched',
+        e.hazriDiffDates.map(function (d) { return 'D' + d.dateNum + ' (' + d.whatMissed + ')'; }).join('; ') || 'All Matched (OK)',
         e.mamMaal,
         e.erpMaal,
         e.maalDiff,
-        e.maalDiffDates.map(function (d) { return 'D' + d.dateNum + ' (' + d.whatMissed + ')'; }).join('; ') || 'All Matched',
+        e.maalDiffDates.map(function (d) { return 'D' + d.dateNum + ' (' + d.whatMissed + ')'; }).join('; ') || 'All Matched (OK)',
         e.missedLotsList.join(' | ') || '—',
         e.smartVerdict,
         e.certainty,
-        e.status
+        e.status === 'MATCHED' ? 'OK (MAM = ERP)' : e.status
       ]);
     });
     XLSXLib.utils.book_append_sheet(wb, XLSXLib.utils.aoa_to_sheet(empRows), 'Employee_Summary');
 
     var diffRows = [[
-      'Emp Code', 'Employee Name', 'Type', 'Date', 'MAM', 'ERP', 'Farak', 'Kya Chhoota', 'Lot No', 'Date Shift Note', 'Other Card Note', 'Certainty', 'Raw Sheet Proof'
+      'Emp Code', 'Employee Name', 'Type', 'Date', 'MAM Machine (Us Din)', 'ERP Machine (Us Din)', 'MAM', 'ERP', 'Farak', 'Kya Chhoota', 'Lot No', 'Date Shift Note', 'Other Card Note', 'Certainty', 'Raw Sheet Proof'
     ]];
     result.dateDiffs.forEach(function (d) {
       diffRows.push([
-        d.code, d.name, d.type, d.dateLabel, d.mamDisplay, d.erpDisplay,
+        d.code, d.name, d.type, d.dateLabel, d.mamMachine || '—', d.erpMachine || '—', d.mamDisplay, d.erpDisplay,
         d.diffDisplay, d.whatMissed, d.lotNo, d.shiftNote || '—', d.otherCardNote || '—', d.certainty, d.lotNote || ''
       ]);
     });
     XLSXLib.utils.book_append_sheet(wb, XLSXLib.utils.aoa_to_sheet(diffRows), 'Date_Wise_Farak');
 
-    var dayByDayRows = [['Emp Code', 'Employee Name', 'Date', 'MAM Hazri', 'ERP Hazri', 'Hazri Diff', 'MAM Maal (kg)', 'ERP Maal (kg)', 'Maal Diff (kg)', 'MAM Raw Proof', 'ERP Raw Proof']];
+    var dayByDayRows = [['Emp Code', 'Employee Name', 'Date', 'MAM Machine', 'ERP Machine', 'MAM Hazri', 'ERP Hazri', 'Hazri Diff', 'MAM Maal (kg)', 'ERP Maal (kg)', 'Maal Diff (kg)', 'MAM Raw Proof', 'ERP Raw Proof']];
     result.employees.forEach(function (e) {
       e.timeline.forEach(function (t) {
         dayByDayRows.push([
-          e.code, e.name, 'D' + t.day, t.mH, t.eH, round2(t.eH - t.mH),
+          e.code, e.name, 'D' + t.day, t.mamMachine || '—', t.erpMachine || '—', t.mH, t.eH, round2(t.eH - t.mH),
           t.mM, t.eM, round2(t.eM - t.mM),
           t.mamMaalDetail || t.mamHazriDetail || '—',
           t.erpMaalDetail || t.erpHazriDetail || '—'
@@ -2086,6 +2147,7 @@
         '<div class="mep-bar">' +
           '<div class="mep-tabs">' +
             '<button class="mep-tbtn active" data-tab="summary">📋 Employee Summary</button>' +
+            '<button class="mep-tbtn" data-tab="ok" id="mepOkTabBtn">✅ OK (MAM = ERP)</button>' +
             '<button class="mep-tbtn" data-tab="datediff">📅 Date-Wise Farak &amp; Lot No</button>' +
             '<button class="mep-tbtn" data-tab="diagnostics">⚠️ Pata Nahi / Sheet Alerts</button>' +
           '</div>' +
@@ -2096,9 +2158,9 @@
               '<option value="hazri">Sirf Hazri Farak</option>' +
               '<option value="maal">Sirf Maal (kg) Farak</option>' +
               '<option value="onlyone">Sirf Ek Sheet Me (Missing Code)</option>' +
-              '<option value="matched">100% Matched</option>' +
+              '<option value="matched">✅ Sirf OK (MAM = ERP)</option>' +
             '</select>' +
-            '<input id="mepSearch" type="text" placeholder="Search Code / Name / Lot No...">' +
+            '<input id="mepSearch" type="text" placeholder="Search Code / Name / Machine / Lot...">' +
             '<button class="mep-btn green" id="mepBarExportBtn" style="height:31px;padding:0 11px" disabled>⬇ Download Report</button>' +
           '</div>' +
         '</div>' +
@@ -2407,7 +2469,7 @@
   }
 
   function statusBadge(st) {
-    if (st === 'MATCHED') return '<span class="mep-pill ok">MATCHED</span>';
+    if (st === 'MATCHED') return '<span class="mep-pill ok">✅ OK (MAM = ERP)</span>';
     if (st === 'FIXED_SALARY') return '<span class="mep-pill info">FIXED SALARY</span>';
     if (st === 'HAZRI_MISMATCH') return '<span class="mep-pill warn">HAZRI FARAK</span>';
     if (st === 'MAAL_MISMATCH') return '<span class="mep-pill bad">MAAL FARAK</span>';
@@ -2427,6 +2489,7 @@
     if (!res) {
       if (proofBox) proofBox.innerHTML = '';
       if (warnBox) warnBox.innerHTML = '';
+      if (q('mepOkTabBtn')) q('mepOkTabBtn').textContent = '✅ OK (MAM = ERP)';
       if (q('mepExportBtn')) q('mepExportBtn').disabled = true;
       if (q('mepBarExportBtn')) q('mepBarExportBtn').disabled = true;
       box.innerHTML = '<div class="mep-empty"><div style="font-size:36px">⚖️</div><b>MAM aur ERP dono sheets upload karo</b><span>Single sheet ya poori Master Excel (C-1 se C-13) upload karo — dropdown ya card buttons se kisi bhi Card ko compare karo.</span></div>';
@@ -2456,8 +2519,12 @@
         return '<div class="mep-warnbox">' + esc(w) + '</div>';
       }).join('');
     }
+    var okExactCount = typeof sm.okExactCount === 'number'
+      ? sm.okExactCount
+      : res.employees.filter(function (e) { return e.status === 'MATCHED' && !e.ambiguousDates.length; }).length;
+    if (q('mepOkTabBtn')) q('mepOkTabBtn').textContent = '✅ OK (MAM = ERP) (' + okExactCount + ')';
     if (q('mepKpiEmp')) q('mepKpiEmp').textContent = String(sm.totalEmployees);
-    if (q('mepKpiEmpSub')) q('mepKpiEmpSub').textContent = sm.commonEmployees + ' common codes · ' + sm.matchedClean + ' exact match';
+    if (q('mepKpiEmpSub')) q('mepKpiEmpSub').textContent = sm.commonEmployees + ' common codes · ' + okExactCount + ' OK (MAM = ERP)';
     if (q('mepKpiHazri')) q('mepKpiHazri').textContent = String(sm.hazriMismatchCount);
     if (q('mepKpiHazriSub')) q('mepKpiHazriSub').textContent = 'MAM ' + fmtNum(sm.totalMamHazri) + ' vs ERP ' + fmtNum(sm.totalErpHazri);
     if (q('mepKpiMaal')) q('mepKpiMaal').textContent = String(sm.maalMismatchCount);
@@ -2466,25 +2533,41 @@
     if (q('mepKpiAlerts')) q('mepKpiAlerts').textContent = String(sm.ambiguousRowCount);
 
     var srch = uiState.search;
+    function renderDrillRows(e) {
+      var tRows = e.timeline.map(function (t) {
+        return '<tr><td><b>D' + t.day + '</b></td>' +
+          '<td><div style="font-size:10px"><b>MAM:</b> ' + esc(t.mamMachine || '—') + '</div><div style="font-size:10px"><b>ERP:</b> ' + esc(t.erpMachine || '—') + '</div></td>' +
+          '<td>' + fmtNum(t.mH) + (t.mamHazriDetail && t.mamHazriDetail !== 'blank' ? ' <small style="color:#64748b">(' + esc(t.mamHazriDetail) + ')</small>' : '') + '</td>' +
+          '<td>' + fmtNum(t.eH) + (t.erpHazriDetail && t.erpHazriDetail !== 'blank' ? ' <small style="color:#64748b">(' + esc(t.erpHazriDetail) + ')</small>' : '') + '</td>' +
+          '<td>' + fmtNum(t.mM) + ' kg' + (t.mamMaalDetail && t.mamMaalDetail !== 'blank' ? ' <small style="color:#64748b">[' + esc(t.mamMaalDetail) + ']</small>' : '') + '</td>' +
+          '<td>' + fmtNum(t.eM) + ' kg' + (t.erpMaalDetail && t.erpMaalDetail !== 'blank' ? ' <small style="color:#64748b">[' + esc(t.erpMaalDetail) + ']</small>' : '') + '</td></tr>';
+      }).join('');
+      return '<tr><td colspan="6"><div class="mep-drill"><b>📅 ' + esc(e.code + ' ' + e.name) + ' — Active Dates Timeline (D1–D31)</b>' +
+        '<table class="mep-tbl" style="margin-top:6px"><thead><tr><th>Date</th><th>Machine (MAM / ERP)</th><th>MAM Hazri</th><th>ERP Hazri</th><th>MAM Maal (kg)</th><th>ERP Maal (kg) + Lot No</th></tr></thead><tbody>' +
+        (tRows || '<tr><td colspan="6">Koi daily entry nahi</td></tr>') + '</tbody></table></div></td></tr>';
+    }
+
     if (uiState.tab === 'summary') {
       var list = res.employees.filter(function (e) {
-        if (srch && [e.code, e.name, e.erpName, e.missedLotsList.join(' '), e.smartVerdict, e.mamSheets.join(' '), e.erpSheets.join(' ')].join(' ').toLowerCase().indexOf(srch) < 0) return false;
+        if (srch && [e.code, e.name, e.erpName, e.missedLotsList.join(' '), e.smartVerdict, e.mamSheets.join(' '), e.erpSheets.join(' '), (e.mamMachines || []).join(' '), (e.erpMachines || []).join(' ')].join(' ').toLowerCase().indexOf(srch) < 0) return false;
         if (uiState.filter === 'mismatch') return e.status !== 'MATCHED' && e.status !== 'FIXED_SALARY';
         if (uiState.filter === 'hazri') return e.hazriDiffDates.length > 0;
         if (uiState.filter === 'maal') return e.maalDiffDates.length > 0;
         if (uiState.filter === 'onlyone') return e.status === 'ONLY_MAM' || e.status === 'ONLY_ERP';
-        if (uiState.filter === 'matched') return e.status === 'MATCHED' || e.status === 'FIXED_SALARY';
+        if (uiState.filter === 'matched') return e.status === 'MATCHED' && !e.ambiguousDates.length;
         return true;
       });
       if (!list.length) {
         box.innerHTML = '<div class="mep-empty"><div>✅</div><b>Is filter me koi mismatch nahi mila</b></div>';
         return;
       }
-      var html = '<table class="mep-tbl"><thead><tr><th>Code</th><th>Employee / Sheets</th><th>MAM vs ERP Hazri</th><th>MAM vs ERP Maal (kg)</th><th>Human-Brain Verdict &amp; Proof Breakdown</th><th>Status</th></tr></thead><tbody>';
+      var html = '<table class="mep-tbl"><thead><tr><th>Code</th><th>Employee / Sheets / Machine</th><th>MAM vs ERP Hazri</th><th>MAM vs ERP Maal (kg)</th><th>Human-Brain Verdict &amp; Proof Breakdown</th><th>Status</th></tr></thead><tbody>';
       list.forEach(function (e) {
         var rc = (e.status === 'BOTH_MISMATCH' || e.status === 'MAAL_MISMATCH') ? 'bad' : (e.status !== 'MATCHED' && e.status !== 'FIXED_SALARY' ? 'warn' : '');
         var hBlock = e.hazriDiffDates.map(function (d) {
           return '<div><b>D' + d.dateNum + ':</b> ' + esc(d.whatMissed) +
+            ' <span class="mep-lot">🔧 MAM: ' + esc(d.mamMachine || '—') + ' | ERP: ' + esc(d.erpMachine || '—') + '</span>' +
+            (d.machineChanged ? ' <span class="mep-pill warn">🔄 Alag Machine</span>' : '') +
             (d.shiftNote ? ' <span class="mep-lot">' + esc(d.shiftNote) + '</span>' : '') +
             (d.otherCardNote ? '<div style="font-size:10px;color:#b45309;font-weight:700">🔄 ' + esc(d.otherCardNote) + '</div>' : '') +
             '<div style="font-size:10px;color:#64748b">Proof: MAM [' + esc(d.mamProof) + '] vs ERP [' + esc(d.erpProof) + ']</div></div>';
@@ -2492,15 +2575,20 @@
         var mBlock = e.maalDiffDates.map(function (d) {
           var isUnk = d.lotNo === 'pata nahi';
           return '<div><b>D' + d.dateNum + ':</b> ' + esc(d.whatMissed) + ' <span class="mep-lot ' + (isUnk ? 'unk' : '') + '">Lot: ' + esc(d.lotNo) + '</span>' +
+            ' <span class="mep-lot">🔧 MAM: ' + esc(d.mamMachine || '—') + ' | ERP: ' + esc(d.erpMachine || '—') + '</span>' +
+            (d.machineChanged ? ' <span class="mep-pill warn">🔄 Alag Machine</span>' : '') +
             (d.shiftNote ? ' <span class="mep-lot">' + esc(d.shiftNote) + '</span>' : '') +
             (d.otherCardNote ? '<div style="font-size:10px;color:#b45309;font-weight:700">🔄 ' + esc(d.otherCardNote) + '</div>' : '') +
             (d.lotNote ? '<div style="font-size:10px;color:#64748b">' + esc(d.lotNote) + '</div>' : '') + '</div>';
         }).join('');
 
+        var mamMacSummary = (e.mamMachines && e.mamMachines.length) ? e.mamMachines.join(', ') : '—';
+        var erpMacSummary = (e.erpMachines && e.erpMachines.length) ? e.erpMachines.join(', ') : '—';
         html += '<tr class="' + rc + '">' +
           '<td><b>' + esc(e.code) + '</b><div style="margin-top:4px"><span class="mep-pill ' + (e.certainty === '100% SURE' ? 'ok' : 'warn') + '">' + esc(e.certainty) + '</span></div></td>' +
           '<td><b>' + esc(e.name) + '</b>' + (e.nameMismatch ? '<div style="font-size:10px;color:#b45309">ERP: ' + esc(e.erpName) + '</div>' : '') +
             '<div style="font-size:10px;color:#64748b">MAM: ' + esc(e.mamSheets.join(', ') || '—') + ' | ERP: ' + esc(e.erpSheets.join(', ') || '—') + '</div>' +
+            '<div style="font-size:10px;color:#1e40af;font-weight:700;margin-top:2px">🔧 Machine: MAM [' + esc(mamMacSummary) + '] | ERP [' + esc(erpMacSummary) + ']</div>' +
             '<div><button class="mep-detbtn" data-emp="' + esc(e.code) + '">' + (uiState.expandedCode === e.code ? '▲ Hide D1–D31' : '🔍 D1–D31 Detail') + '</button></div></td>' +
           '<td><b>' + fmtNum(e.mamHazri) + '</b> vs <b>' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.hazriDiff, 'hazri')) + '</div></td>' +
           '<td><b>' + fmtNum(e.mamMaal) + ' kg</b> vs <b>' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.maalDiff, 'kg')) + '</div></td>' +
@@ -2508,15 +2596,7 @@
           '<td>' + statusBadge(e.status) + '</td></tr>';
 
         if (uiState.expandedCode === e.code) {
-          var tRows = e.timeline.map(function (t) {
-            return '<tr><td><b>D' + t.day + '</b></td><td>' + fmtNum(t.mH) + (t.mamHazriDetail && t.mamHazriDetail !== 'blank' ? ' <small style="color:#64748b">(' + esc(t.mamHazriDetail) + ')</small>' : '') + '</td>' +
-              '<td>' + fmtNum(t.eH) + (t.erpHazriDetail && t.erpHazriDetail !== 'blank' ? ' <small style="color:#64748b">(' + esc(t.erpHazriDetail) + ')</small>' : '') + '</td>' +
-              '<td>' + fmtNum(t.mM) + ' kg' + (t.mamMaalDetail && t.mamMaalDetail !== 'blank' ? ' <small style="color:#64748b">[' + esc(t.mamMaalDetail) + ']</small>' : '') + '</td>' +
-              '<td>' + fmtNum(t.eM) + ' kg' + (t.erpMaalDetail && t.erpMaalDetail !== 'blank' ? ' <small style="color:#64748b">[' + esc(t.erpMaalDetail) + ']</small>' : '') + '</td></tr>';
-          }).join('');
-          html += '<tr><td colspan="6"><div class="mep-drill"><b>📅 ' + esc(e.code + ' ' + e.name) + ' — Active Dates Timeline (D1–D31)</b>' +
-            '<table class="mep-tbl" style="margin-top:6px"><thead><tr><th>Date</th><th>MAM Hazri</th><th>ERP Hazri</th><th>MAM Maal (kg)</th><th>ERP Maal (kg) + Lot No</th></tr></thead><tbody>' +
-            (tRows || '<tr><td colspan="5">Koi daily entry nahi</td></tr>') + '</tbody></table></div></td></tr>';
+          html += renderDrillRows(e);
         }
       });
       html += '</tbody></table>';
@@ -2531,9 +2611,50 @@
       return;
     }
 
+    if (uiState.tab === 'ok') {
+      var okList = res.employees.filter(function (e) {
+        if (e.status !== 'MATCHED' || e.ambiguousDates.length) return false;
+        if (srch && [e.code, e.name, e.erpName, e.mamSheets.join(' '), e.erpSheets.join(' '), (e.mamMachines || []).join(' '), (e.erpMachines || []).join(' ')].join(' ').toLowerCase().indexOf(srch) < 0) return false;
+        return true;
+      });
+      if (!okList.length) {
+        box.innerHTML = '<div class="mep-empty"><div>ℹ️</div><b>Koi 100% OK (MAM = ERP) employee is filter me nahi mila</b></div>';
+        return;
+      }
+      var okHtml = '<div class="mep-proof" style="margin-bottom:10px"><span>✅ <b>' + okList.length + ' Employees 100% OK (MAM = ERP)</b> — Inka Maal (kg) aur Attendance/Hazri dono sheets me bilkul SAME hai!</span></div>' +
+        '<table class="mep-tbl"><thead><tr><th>Code</th><th>Employee / Sheets</th><th>Machine (MAM vs ERP)</th><th>Attendance / Hazri (MAM = ERP)</th><th>Maal kg (MAM = ERP)</th><th>Status</th></tr></thead><tbody>';
+      okList.forEach(function (e) {
+        var mamMacOk = (e.mamMachines && e.mamMachines.length) ? e.mamMachines.join(', ') : '—';
+        var erpMacOk = (e.erpMachines && e.erpMachines.length) ? e.erpMachines.join(', ') : '—';
+        okHtml += '<tr>' +
+          '<td><b>' + esc(e.code) + '</b><div style="margin-top:4px"><span class="mep-pill ok">100% SURE</span></div></td>' +
+          '<td><b>' + esc(e.name) + '</b>' +
+            '<div style="font-size:10px;color:#64748b">MAM: ' + esc(e.mamSheets.join(', ') || '—') + ' | ERP: ' + esc(e.erpSheets.join(', ') || '—') + '</div>' +
+            '<div><button class="mep-detbtn" data-emp="' + esc(e.code) + '">' + (uiState.expandedCode === e.code ? '▲ Hide D1–D31' : '🔍 D1–D31 Detail') + '</button></div></td>' +
+          '<td><div style="font-size:11px"><b>MAM:</b> <span class="mep-lot">' + esc(mamMacOk) + '</span></div><div style="font-size:11px;margin-top:3px"><b>ERP:</b> <span class="mep-lot">' + esc(erpMacOk) + '</span></div></td>' +
+          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamHazri) + ' = ERP ' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#15803d;font-weight:700">Attendance SAME ✅</div></td>' +
+          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamMaal) + ' kg = ERP ' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#15803d;font-weight:700">Maal SAME ✅</div></td>' +
+          '<td><span class="mep-pill ok">✅ OK (MAM = ERP)</span></td>' +
+        '</tr>';
+        if (uiState.expandedCode === e.code) {
+          okHtml += renderDrillRows(e);
+        }
+      });
+      okHtml += '</tbody></table>';
+      box.innerHTML = okHtml;
+      Array.prototype.forEach.call(box.querySelectorAll('.mep-detbtn'), function (btn) {
+        btn.onclick = function () {
+          var c = this.getAttribute('data-emp') || '';
+          uiState.expandedCode = (uiState.expandedCode === c) ? '' : c;
+          render();
+        };
+      });
+      return;
+    }
+
     if (uiState.tab === 'datediff') {
       var diffs = res.dateDiffs.filter(function (d) {
-        if (srch && [d.code, d.name, d.dateLabel, d.whatMissed, d.lotNo, d.shiftNote, d.otherCardNote].join(' ').toLowerCase().indexOf(srch) < 0) return false;
+        if (srch && [d.code, d.name, d.dateLabel, d.mamMachine, d.erpMachine, d.whatMissed, d.lotNo, d.shiftNote, d.otherCardNote].join(' ').toLowerCase().indexOf(srch) < 0) return false;
         if (uiState.filter === 'hazri') return d.type === 'Hazri';
         if (uiState.filter === 'maal') return d.type === 'Maal (kg)';
         return true;
@@ -2542,7 +2663,7 @@
         box.innerHTML = '<div class="mep-empty"><div>✅</div><b>Koi Date-Wise farak nahi hai</b></div>';
         return;
       }
-      var dHtml = '<table class="mep-tbl"><thead><tr><th>Code</th><th>Employee</th><th>Check</th><th>Date</th><th>MAM</th><th>ERP</th><th>Farak</th><th>Kya Chhoota / Shift / Raw Proof</th><th>Lot No</th><th>Surety</th></tr></thead><tbody>';
+      var dHtml = '<table class="mep-tbl"><thead><tr><th>Code</th><th>Employee</th><th>Check</th><th>Date</th><th>Machine (MAM / ERP)</th><th>MAM</th><th>ERP</th><th>Farak</th><th>Kya Chhoota / Shift / Raw Proof</th><th>Lot No</th><th>Surety</th></tr></thead><tbody>';
       diffs.forEach(function (d) {
         var isUnk = d.lotNo === 'pata nahi';
         dHtml += '<tr class="' + (d.type === 'Maal (kg)' ? 'bad' : 'warn') + '">' +
@@ -2550,6 +2671,9 @@
           '<td><b>' + esc(d.name) + '</b></td>' +
           '<td><span class="mep-pill ' + (d.type === 'Maal (kg)' ? 'bad' : 'warn') + '">' + esc(d.type) + '</span></td>' +
           '<td><b>' + esc(d.dateLabel) + '</b></td>' +
+          '<td><div style="font-size:10px"><b>MAM:</b> <span class="mep-lot">' + esc(d.mamMachine || '—') + '</span></div><div style="font-size:10px;margin-top:3px"><b>ERP:</b> <span class="mep-lot">' + esc(d.erpMachine || '—') + '</span></div>' +
+            (d.machineChanged ? '<div style="margin-top:3px"><span class="mep-pill warn">🔄 Alag Machine</span></div>' : '') +
+          '</td>' +
           '<td>' + esc(d.mamDisplay) + '</td>' +
           '<td>' + esc(d.erpDisplay) + '</td>' +
           '<td style="font-weight:900">' + esc(d.diffDisplay) + '</td>' +
