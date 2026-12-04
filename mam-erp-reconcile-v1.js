@@ -1364,7 +1364,7 @@
     return l || m || '';
   }
 
-  function collectDayMachineInfo(sourcesOrEntries, fallbackMachinesList) {
+  function collectDayMachineInfo(sourcesOrEntries, fallbackMachinesList, otherDaySources, otherFallbackMachines) {
     var seen = {};
     var list = [];
     (sourcesOrEntries || []).forEach(function (item) {
@@ -1380,10 +1380,28 @@
       return { activeText: list.join(', '), hasDayMachine: true };
     }
     var fb = (fallbackMachinesList || []).filter(Boolean);
-    return {
-      activeText: fb.length ? ('blank (Usual: ' + fb.join(', ') + ')') : '—',
-      hasDayMachine: false
-    };
+    if (fb.length) {
+      return { activeText: 'blank (Usual: ' + fb.join(', ') + ')', hasDayMachine: false };
+    }
+    var otherDayList = [];
+    var oSeen = {};
+    (otherDaySources || []).forEach(function (item) {
+      var locVal = item && item.loc && item.loc !== '—' ? item.loc : '';
+      var macVal = item && item.machineName ? item.machineName : '';
+      var tag = formatMachineLabel(locVal, macVal);
+      if (tag && !oSeen[tag]) {
+        oSeen[tag] = true;
+        otherDayList.push(tag + (item.sheetName ? ' [' + item.sheetName + ']' : ''));
+      }
+    });
+    if (otherDayList.length) {
+      return { activeText: 'Other Card: ' + otherDayList.join(', '), hasDayMachine: false };
+    }
+    var ofb = (otherFallbackMachines || []).filter(Boolean);
+    if (ofb.length) {
+      return { activeText: 'blank (Other Card: ' + ofb.join(', ') + ')', hasDayMachine: false };
+    }
+    return { activeText: '—', hasDayMachine: false };
   }
 
   function formatHazriSourceProof(sources) {
@@ -1461,6 +1479,8 @@
       var eOther = erpOtherAgg ? erpOtherAgg.byCode[code] : null;
       var mamMachinesList = mEmp ? Object.keys(mEmp.machines || {}) : [];
       var erpMachinesList = eEmp ? Object.keys(eEmp.machines || {}) : [];
+      var mamOtherMachinesList = mOther ? Object.keys(mOther.machines || {}) : [];
+      var erpOtherMachinesList = eOther ? Object.keys(eOther.machines || {}) : [];
       var crossCardMamHazri = 0;
       var crossCardErpHazri = 0;
       var crossCardHazriNotes = [];
@@ -1482,8 +1502,10 @@
         var hasUnkM = Boolean(mEmp && mEmp.unknownDays[day]);
         var hasUnkE = Boolean(eEmp && eEmp.unknownDays[day]);
 
-        var dayMamMac = collectDayMachineInfo(mHSrc.concat(mMEnt), mamMachinesList);
-        var dayErpMac = collectDayMachineInfo(eHSrc.concat(eMEnt), erpMachinesList);
+        var mOtherDayAll = (mOther && mOther.dayHazriSources[day] ? mOther.dayHazriSources[day] : []).concat(mOther && mOther.dayMaalEntries[day] ? mOther.dayMaalEntries[day] : []);
+        var eOtherDayAll = (eOther && eOther.dayHazriSources[day] ? eOther.dayHazriSources[day] : []).concat(eOther && eOther.dayMaalEntries[day] ? eOther.dayMaalEntries[day] : []);
+        var dayMamMac = collectDayMachineInfo(mHSrc.concat(mMEnt), mamMachinesList, mOtherDayAll, mamOtherMachinesList);
+        var dayErpMac = collectDayMachineInfo(eHSrc.concat(eMEnt), erpMachinesList, eOtherDayAll, erpOtherMachinesList);
 
         if (hasErrM || hasErrE || hasUnkM || hasUnkE) {
           ambiguousDates.push({
@@ -1503,7 +1525,7 @@
           var effEH = eH;
           var crossProofText = '';
 
-          if (mEmp && eEmp) {
+          if (!isFixedSalaryOnly) {
             if (mH > eH && eOtherH > 0) {
               coveredCross = round4(Math.max(0, Math.min(mH - eH, eOtherH - mOtherH)));
               if (coveredCross > 0.005) {
@@ -1549,8 +1571,8 @@
             var hCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE) ? 'PATA NAHI' : '100% SURE';
             var hMamProof = formatHazriSourceProof(mHSrc);
             var hErpProof = formatHazriSourceProof(eHSrc);
-            var hMamMac = collectDayMachineInfo(mHSrc, mamMachinesList);
-            var hErpMac = collectDayMachineInfo(eHSrc, erpMachinesList);
+            var hMamMac = collectDayMachineInfo(mHSrc, mamMachinesList, mOther ? mOther.dayHazriSources[day] : null, mamOtherMachinesList);
+            var hErpMac = collectDayMachineInfo(eHSrc, erpMachinesList, eOther ? eOther.dayHazriSources[day] : null, erpOtherMachinesList);
             var hMacChanged = Boolean(hMamMac.hasDayMachine && hErpMac.hasDayMachine && normHeader(hMamMac.activeText) !== normHeader(hErpMac.activeText));
             var hRow = {
               code: code,
@@ -1624,8 +1646,8 @@
             : (erpMaalBlankOnDay ? '100% SURE' : (lotInfo.lotText === 'pata nahi' ? 'PATA NAHI' : '100% SURE'));
           var mMamProof = formatMaalSourceProof(mMEnt);
           var mErpProof = formatMaalSourceProof(eMEnt);
-          var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList);
-          var mErpMac = collectDayMachineInfo(eMEnt, erpMachinesList);
+          var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList, mOther ? mOther.dayMaalEntries[day] : null, mamOtherMachinesList);
+          var mErpMac = collectDayMachineInfo(eMEnt, erpMachinesList, eOther ? eOther.dayMaalEntries[day] : null, erpOtherMachinesList);
           var mMacChanged = Boolean(mMamMac.hasDayMachine && mErpMac.hasDayMachine && normHeader(mMamMac.activeText) !== normHeader(mErpMac.activeText));
           var mRow = {
             code: code,
@@ -1671,8 +1693,21 @@
       var hasMaalMismatch = maalDiffDates.length > 0;
       var status = 'MATCHED';
       if (isFixedSalaryOnly) status = 'FIXED_SALARY';
-      else if (mEmp && !eEmp) status = 'ONLY_MAM';
-      else if (!mEmp && eEmp) status = 'ONLY_ERP';
+      else if (mEmp && !eEmp) {
+        if (crossCardErpHazri > 0.005) {
+          if (!hasHazriMismatch && !hasMaalMismatch && (!eOther || eOther.maalTotal <= 0.005)) status = 'MATCHED';
+          else if (hasHazriMismatch && hasMaalMismatch) status = 'BOTH_MISMATCH';
+          else if (hasHazriMismatch) status = 'HAZRI_MISMATCH';
+          else status = 'ONLY_MAM';
+        } else status = 'ONLY_MAM';
+      } else if (!mEmp && eEmp) {
+        if (crossCardMamHazri > 0.005) {
+          if (!hasHazriMismatch && !hasMaalMismatch && (!mOther || mOther.maalTotal <= 0.005)) status = 'MATCHED';
+          else if (hasHazriMismatch && hasMaalMismatch) status = 'BOTH_MISMATCH';
+          else if (hasHazriMismatch) status = 'HAZRI_MISMATCH';
+          else status = 'ONLY_ERP';
+        } else status = 'ONLY_ERP';
+      }
       else if (hasHazriMismatch && hasMaalMismatch) status = 'BOTH_MISMATCH';
       else if (hasHazriMismatch) status = 'HAZRI_MISMATCH';
       else if (hasMaalMismatch) status = 'MAAL_MISMATCH';
@@ -1733,14 +1768,14 @@
         name: displayName,
         erpName: erpNameList[0] || '',
         nameMismatch: nameMismatch,
-        mamSheets: mEmp ? Object.keys(mEmp.sheets) : [],
-        erpSheets: eEmp ? Object.keys(eEmp.sheets) : [],
+        mamSheets: mEmp ? Object.keys(mEmp.sheets) : (crossCardMamHazri > 0.005 && mOther ? Object.keys(mOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
+        erpSheets: eEmp ? Object.keys(eEmp.sheets) : (crossCardErpHazri > 0.005 && eOther ? Object.keys(eOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
         mamCardTags: mEmp ? Object.keys(mEmp.cardTags) : [],
         erpCardTags: eEmp ? Object.keys(eEmp.cardTags) : [],
         mamLocs: mEmp ? Object.keys(mEmp.locs) : [],
         erpLocs: eEmp ? Object.keys(eEmp.locs) : [],
-        mamMachines: mamMachinesList,
-        erpMachines: erpMachinesList,
+        mamMachines: mamMachinesList.length ? mamMachinesList : (mamOtherMachinesList.length ? mamOtherMachinesList.map(function (m) { return m + ' (Other Card)'; }) : []),
+        erpMachines: erpMachinesList.length ? erpMachinesList : (erpOtherMachinesList.length ? erpOtherMachinesList.map(function (m) { return m + ' (Other Card)'; }) : []),
         mamHazri: mamHazri,
         erpHazri: erpHazri,
         rawMamHazri: rawMamHazri,

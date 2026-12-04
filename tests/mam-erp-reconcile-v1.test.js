@@ -414,9 +414,11 @@ test('V3 Master & 100% Proof: stacked C-1/C-2 single-tab, multi-tab C-1..C-13, C
   assert.equal(ram.erpMaal, 100);
 
   const ajay = c1Res.employees.find((e) => e.code === '26527');
-  assert.equal(ajay.status, 'ONLY_MAM');
+  assert.equal(ajay.status, 'MATCHED');
+  assert.equal(ajay.crossCardErpHazri, 5);
+  assert.equal(ajay.hazriDiff, 0);
   assert.ok(ajay.otherCardHints.some((h) => h.includes('Card 7')));
-  assert.ok(ajay.hazriDiffDates[0].otherCardNote.includes('Card 7'));
+  assert.ok(ajay.smartVerdict.includes('Card 7'));
 
   // All Cards Combined across C-1..C-7 matches 100% cleanly with Math Cross-Proof!
   const allRes = rec.reconcileUnitLists(mamUnits, erpUnits, { mamUnitIds: ['__ALL__'], erpUnitIds: ['__ALL__'] });
@@ -937,4 +939,54 @@ test('V3.6 All-Sheets Hazri Cross-Card Check: settles D10 hazri found on another
   assert.equal(e303.hazriDiff, -1);
   assert.equal(e303.hazriDiffDates[0].diff, -1);
   assert.ok(e303.hazriDiffDates[0].whatMissed.includes('1 hazri chhoot gayi'));
+});
+
+test('V3.7 Screenshot 25045 Arjun Singh regression: MAM Card 1 worker shifted to ERP Sheet4 (C7S) settles D1..D5 across sheets & shows C7S machine cleanly', () => {
+  const mamBuf = buildXlsxBuffer([{
+    name: 'mam card 1',
+    rows: [
+      ['Code', 'Card No. 1', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+      [25045, 'Arjun Singh', 'C1S', 1, 1, 1, 1, 1, 5, 15000, 2500],
+      [99999, 'Truly Missing Worker', 'C1S', 1, 1, '', '', '', 2, 15000, 1000]
+    ]
+  }]);
+  const erpBuf = buildXlsxBuffer([
+    {
+      name: 'erp card no 1',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        [10001, 'Other Worker', 'C1C', 1, 1, 1, 1, 1, '₹ 15,000.00', 0, 2500]
+      ]
+    },
+    {
+      name: 'Sheet4',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Shift', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        // Arjun Singh worked D1..D4 on Sheet4 (C7S), genuinely missed D5 everywhere -> ONLY D5 should be flagged, with C7S machine shown!
+        [25045, 'Arjun Singh', 'C7S', 'D', 1, 1, 1, 1, '', '₹ 15,000.00', 0, 2000]
+      ]
+    }
+  ]);
+
+  const mamUnits = rec.extractWorkbookUnits(XLSX.read(mamBuf, { type: 'buffer' }), 'MAM', 'Master.xlsx', XLSX, 0);
+  const erpUnits = rec.extractWorkbookUnits(XLSX.read(erpBuf, { type: 'buffer' }), 'ERP', 'Master.xlsx', XLSX, 0);
+
+  const res = rec.reconcileUnitLists(mamUnits, erpUnits, {
+    mamUnitIds: [mamUnits[0].id],
+    erpUnitIds: [erpUnits[0].id], // Compare Card 1 ONLY
+    mamAllUnits: mamUnits,
+    erpAllUnits: erpUnits
+  });
+
+  const arjun = res.employees.find((e) => e.code === '25045');
+  // D1..D4 settled via Sheet4 (crossCardErpHazri = 4), ONLY D5 flagged as missed!
+  assert.equal(arjun.crossCardErpHazri, 4);
+  assert.equal(arjun.hazriDiffDates.length, 1);
+  assert.equal(arjun.hazriDiffDates[0].dateNum, 5);
+  assert.equal(arjun.status, 'HAZRI_MISMATCH');
+  assert.ok(arjun.hazriDiffDates[0].erpMachine.includes('C7S'), 'ERP machine must show C7S from Sheet4 instead of blank dash');
+
+  // Worker absent from ALL ERP cards stays ONLY_MAM
+  const trulyMissing = res.employees.find((e) => e.code === '99999');
+  assert.equal(trulyMissing.status, 'ONLY_MAM');
 });
