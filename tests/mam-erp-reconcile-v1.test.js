@@ -325,3 +325,111 @@ test("human-brain smart checks: Date-Shift detection, Fixed Salary exclusion, Sm
   assert.equal(mismatchWarn.sheetWarnings.length, 1);
   assert.ok(mismatchWarn.sheetWarnings[0].includes("EK BHI Employee Code common nahi mila"));
 });
+
+test('V3 Master & 100% Proof: stacked C-1/C-2 single-tab, multi-tab C-1..C-13, Cross-Card Transfer, Lot variants, Day formats, leading zero & implied Hazri', () => {
+  // Lot extraction variants (never leaks Lot into Maal weight)
+  const l1 = rec.parseDailyCell({ empty: false, isNumber: false, num: null, text: '278 (Lot 1329)' });
+  assert.equal(l1.sum, 278);
+  assert.deepEqual(l1.entries.map((e) => ({ w: e.weight, l: e.lot })), [{ w: 278, l: '1329' }]);
+
+  const l2 = rec.parseDailyCell({ empty: false, isNumber: false, num: null, text: '278 [Lot: 1329]' });
+  assert.equal(l2.sum, 278);
+  assert.deepEqual(l2.entries.map((e) => ({ w: e.weight, l: e.lot })), [{ w: 278, l: '1329' }]);
+
+  const l3 = rec.parseDailyCell({ empty: false, isNumber: false, num: null, text: '30 (Lot: IN0084)\n475 (Lot: 1325)' });
+  assert.equal(l3.sum, 505);
+  assert.deepEqual(l3.entries.map((e) => ({ w: e.weight, l: e.lot })), [
+    { w: 30, l: 'IN0084' },
+    { w: 475, l: '1325' }
+  ]);
+
+  // Smart card canonical tags for C-1..C-13
+  assert.equal(rec.canonicalCardTag('C-1'), 'CARD_1');
+  assert.equal(rec.canonicalCardTag('C-13'), 'CARD_13');
+  assert.equal(rec.canonicalCardTag('Card No. 07'), 'CARD_7');
+
+  // Stacked C-1 & C-2 inside a SINGLE tab in Master MAM vs Multi-tab ERP (with empty Summary tab + Card 1 + Card 7)
+  const mamStackedBuf = buildXlsxBuffer([{
+    name: 'MasterSheet',
+    rows: [
+      ['Code', 'Card No. 1', 'Loctation', '1-Nov', '02/11/2026', 'Day 3', 'Day 4', 'Day 5', 'Days', 'Salry', 'Total'],
+      ['026303', 'Ramawadh', 'C1W', 100, '', '', '', '', 100, 2.25, 225],
+      ['', 'Ramawadh', 'C1WA', 1, 1, 1, '', '', 3, '', 1290], // Contiguous identical name + blank Rate (implied ₹430/day)
+      ['26527', 'Ajay', 'C1R', 1, 1, 1, 1, 1, 5, 15100, 2517], // Marked in MAM C-1, transferred to ERP Card 7!
+      ['', '', '', '', '', '', '', '', '', '', ''],
+      ['Code', 'Card No. 2', 'Loctation', '1-Nov', '02/11/2026', 'Day 3', 'Day 4', 'Day 5', 'Days', 'Salry', 'Total'],
+      ['202', 'Card2 Worker', 'C2C', 1, 1, 1, 1, 1, 5, 15000, 2500]
+    ]
+  }]);
+
+  const erpMasterBuf = buildXlsxBuffer([
+    { name: 'Summary', rows: [['ATPL Monthly Master'], ['Total Cards', 13]] },
+    {
+      name: 'Card 1',
+      rows: [
+        ['Employee Code', 'Employee', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        ['26303', 'Ramawadh', '100 (Lot 9001)', '', '', '', '', '₹2.25 / kg', 100, 225],
+        ['26303', 'Ramawadh', 1, 1, 1, '', '', '₹ 12,900.00', 0, 1290]
+      ]
+    },
+    {
+      name: 'Card 2',
+      rows: [
+        ['Employee Code', 'Employee', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        ['202', 'Card2 Worker', 1, 1, 1, 1, 1, '₹ 15,000.00', 0, 2500]
+      ]
+    },
+    {
+      name: 'Card 7',
+      rows: [
+        ['Employee Code', 'Employee', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        ['26527', 'Ajay', 1, 1, 1, 1, 1, '₹ 15,100.00', 0, 2517]
+      ]
+    }
+  ]);
+
+  const mamWb = XLSX.read(mamStackedBuf, { type: 'buffer' });
+  const erpWb = XLSX.read(erpMasterBuf, { type: 'buffer' });
+  const mamUnits = rec.extractWorkbookUnits(mamWb, 'MAM', 'MAM_MASTER.xlsx', XLSX, 0);
+  const erpUnits = rec.extractWorkbookUnits(erpWb, 'ERP', 'ERP_MASTER.xlsx', XLSX, 0);
+
+  // Stacked MasterSheet cleanly split into C-1 and C-2
+  assert.equal(mamUnits.length, 2);
+  assert.deepEqual(mamUnits.map((u) => u.cardTag), ['CARD_1', 'CARD_2']);
+
+  // Compare ONLY Card 1 of MAM vs Card 1 of ERP:
+  // - 026303 matches 26303 cleanly (100 kg Lot 9001 + 3 implied hazri matched!)
+  // - 26527 Ajay flags Cross-Card Transfer found in unselected ERP "Card 7"!
+  const c1Res = rec.reconcileUnitLists(mamUnits, erpUnits, {
+    mamUnitIds: [mamUnits[0].id],
+    erpUnitIds: [erpUnits[1].id], // Card 1
+    mamAllUnits: mamUnits,
+    erpAllUnits: erpUnits
+  });
+  const ram = c1Res.employees.find((e) => e.code === '26303');
+  assert.equal(ram.status, 'MATCHED');
+  assert.equal(ram.mamHazri, 3);
+  assert.equal(ram.erpHazri, 3);
+  assert.equal(ram.mamMaal, 100);
+  assert.equal(ram.erpMaal, 100);
+
+  const ajay = c1Res.employees.find((e) => e.code === '26527');
+  assert.equal(ajay.status, 'ONLY_MAM');
+  assert.ok(ajay.otherCardHints.some((h) => h.includes('Card 7')));
+  assert.ok(ajay.hazriDiffDates[0].otherCardNote.includes('Card 7'));
+
+  // All Cards Combined across C-1..C-7 matches 100% cleanly with Math Cross-Proof!
+  const allRes = rec.reconcileUnitLists(mamUnits, erpUnits, { mamUnitIds: ['__ALL__'], erpUnitIds: ['__ALL__'] });
+  assert.equal(allRes.summary.totalEmployees, 3);
+  assert.equal(allRes.summary.matchedClean, 3);
+  assert.equal(allRes.proof.zeroLotLeakProof, true);
+
+  // Also test real CSVs produce zeroLotLeakProof === true
+  const mamCsv = '/app/applet/public/assets/aistudio/attendence_sheet_nov-26__3_s_6eb412e5.csv';
+  const erpCsv = '/app/applet/public/assets/aistudio/mam_vs_erp_finalCLAUDE2_0414ad43.csv';
+  if (fs.existsSync(mamCsv) && fs.existsSync(erpCsv)) {
+    const realRes = rec.reconcileBuffers(fs.readFileSync(mamCsv), fs.readFileSync(erpCsv), { XLSX });
+    assert.equal(realRes.proof.zeroLotLeakProof, true);
+    assert.ok(realRes.proof.erpLotCellsCount > 0);
+  }
+});
