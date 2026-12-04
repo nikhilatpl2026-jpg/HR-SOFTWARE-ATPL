@@ -64,6 +64,18 @@
     return 'C-' + tag.replace('CARD_', '');
   }
 
+  function extractCardTagFromLoc(locText) {
+    var s = cleanText(locText).toUpperCase();
+    if (!s) return '';
+    var m = s.match(/^C0*([1-9]|1\d|2[0-5])(?=[A-Z.\-]|$)/i);
+    return m ? ('CARD_' + parseInt(m[1], 10)) : '';
+  }
+
+  function cardTagNumber(tag) {
+    var m = String(tag || '').match(/^CARD_(\d+)$/);
+    return m ? parseInt(m[1], 10) : 9999;
+  }
+
   function toNumStrict(v) {
     if (v == null || v === '') return null;
     if (typeof v === 'number') return isFinite(v) ? v : null;
@@ -540,7 +552,8 @@
       internalMismatches: [],
       verifiedRowCount: 0,
       checkableRowCount: 0,
-      lotTaggedCellCount: 0
+      lotTaggedCellCount: 0,
+      sideHint: ''
     };
     if (!ws || !ws['!ref'] || !XLSXLib || !XLSXLib.utils) return emptyOut;
 
@@ -548,6 +561,8 @@
     if (!range || range.e.r < 1) return emptyOut;
 
     var sheetCardTag = canonicalCardTag(sheetName);
+    var snLow = cleanText(sheetName).toLowerCase();
+    var sideHint = /\bmam\b/.test(snLow) ? 'MAM' : (/\berp\b/.test(snLow) ? 'ERP' : '');
     var bannerTag = '';
     var bannerLabel = '';
     var hdr = null;
@@ -694,6 +709,28 @@
       });
     }
 
+    // If sheet/header had no explicit Card tag (e.g. flat ERP CSV/Master with Machine Code C1..C13), assign Card tag from Machine Code / Location!
+    var hasHeaderExplicitCard = Boolean(sheetCardTag || bannerTag || canonicalCardTag(hdr.nameHeader));
+    var sawDistinctHeaderCards = {};
+    rawCandidateRows.forEach(function (cand) {
+      if (cand.sectionCardTag) sawDistinctHeaderCards[cand.sectionCardTag] = true;
+    });
+    if (!hasHeaderExplicitCard && Object.keys(sawDistinctHeaderCards).length === 0) {
+      var empPrimaryCard = {};
+      rawCandidateRows.forEach(function (cand) {
+        if (!cand.code) return;
+        var lt = extractCardTagFromLoc(cand.locCell.text);
+        if (lt && !empPrimaryCard[cand.code]) empPrimaryCard[cand.code] = lt;
+      });
+      rawCandidateRows.forEach(function (cand) {
+        var lt = extractCardTagFromLoc(cand.locCell.text) || (cand.code ? empPrimaryCard[cand.code] : '') || '';
+        if (lt) {
+          cand.sectionCardTag = lt;
+          cand.sectionLabel = cardShortLabel(lt);
+        }
+      });
+    }
+
     var sheetHasMaal = sheetHasMaalHint && sawAnyMaalSignal;
     var rows = [];
     var missingCodeRows = [];
@@ -809,59 +846,77 @@
       internalMismatches: internalMismatches,
       verifiedRowCount: verifiedRowCount,
       checkableRowCount: checkableRowCount,
-      lotTaggedCellCount: lotTaggedCellCount
+      lotTaggedCellCount: lotTaggedCellCount,
+      sideHint: sideHint || (
+        (hdr.machineName >= 0 || hdr.shift >= 0 || hdr.totalWeight >= 0 || lotTaggedCellCount > 0 || (hdr.code >= 0 && /^employee\s*code$/i.test(readCell(ws, hdr.row, hdr.code, XLSXLib).text)))
+          ? 'ERP'
+          : ((hdr.loc >= 0 && /loctation/i.test(readCell(ws, hdr.row, hdr.loc, XLSXLib).text)) || /^card\s*no/i.test(hdr.nameHeader || '') || (hdr.rate >= 0 && /salry/i.test(readCell(ws, hdr.row, hdr.rate, XLSXLib).text))
+            ? 'MAM' : '')
+      )
     };
   }
 
-  // Splits a stacked single-sheet Master file (ONLY when >=2 distinct Card tags appear in headers/banners!)
+  // Splits a stacked or flat multi-card Master sheet cleanly into numeric C-1..C-13 Card units
   function splitParsedWorksheetIntoUnits(parsedSheet, fileName, wbIdx) {
     var sheetName = parsedSheet.sheetName;
     var prefix = fileName ? (fileName + '::' + sheetName) : ('wb' + wbIdx + '::' + sheetName);
     var distinctTagsMap = {};
     parsedSheet.rows.forEach(function (r) {
-      if (r.sectionCardTag) distinctTagsMap[r.sectionCardTag] = r.cardHint || r.sectionCardTag;
+      if (r.sectionCardTag) distinctTagsMap[r.sectionCardTag] = r.cardHint || cardShortLabel(r.sectionCardTag);
     });
-    var distinctTags = Object.keys(distinctTagsMap);
+    var distinctTags = Object.keys(distinctTagsMap).sort(function (a, b) {
+      return cardTagNumber(a) - cardTagNumber(b);
+    });
 
     if (distinctTags.length <= 1) {
       var soleTag = distinctTags[0] || canonicalCardTag(sheetName);
-      var label = sheetName;
-      if (fileName && !/\.xlsx?$/i.test(sheetName)) {
-        // Keep clean sheetName unless multiple files exist
-      }
+      var sheetTag = canonicalCardTag(sheetName);
+      var label = (!sheetTag && soleTag) ? (cardShortLabel(soleTag) + ' · ' + sheetName) : sheetName;
       return [{
         id: prefix,
         fileName: fileName || '',
         sheetName: sheetName,
         unitLabel: label,
-        shortLabel: cardShortLabel(soleTag || label),
+        shortLabel: cardShortLabel(soleTag || sheetName),
         cardTag: soleTag,
+        sideHint: parsedSheet.sideHint || '',
         hasHeader: parsedSheet.hasHeader,
         rowCount: parsedSheet.rows.length,
         parsedSheet: parsedSheet
       }];
     }
 
-    // Multiple distinct cards stacked inside a single worksheet -> build clean virtual ParsedSheet per Card!
+    // Multiple distinct cards stacked or interleaved inside a single worksheet -> build exact per-Card units!
     return distinctTags.map(function (tag) {
       var subRows = parsedSheet.rows.filter(function (r) { return (r.sectionCardTag || distinctTags[0]) === tag; });
-      var minRow = subRows.length ? subRows[0].rowNo : 0;
-      var maxRow = subRows.length ? subRows[subRows.length - 1].rowNo : 999999;
-      var inRange = function (item) { return item.rowNo >= minRow && item.rowNo <= maxRow; };
-      var subLabel = sheetName + ' · ' + (distinctTagsMap[tag] || cardShortLabel(tag));
+      var rowNoSet = {};
+      var subLotCount = 0;
+      var subCheckable = 0;
+      subRows.forEach(function (r) {
+        rowNoSet[r.rowNo] = true;
+        if (r.kind === 'HAZRI' && r.daysCol != null) subCheckable++;
+        else if (r.kind === 'MAAL' && ((r.totalWeightCol != null && r.totalWeightCol > 0) || r.daysCol != null)) subCheckable++;
+        Object.keys(r.parsedDays || {}).forEach(function (dk) {
+          if (r.parsedDays[dk] && r.parsedDays[dk].hasLot) subLotCount++;
+        });
+      });
+      var inSubRows = function (item) { return Boolean(rowNoSet[item.rowNo]); };
+      var internalSub = (parsedSheet.internalMismatches || []).filter(inSubRows);
+      var subLabel = cardShortLabel(tag) + ' · ' + sheetName;
       var subPs = {
         sheetName: subLabel,
         side: parsedSheet.side,
         hasHeader: true,
         dayColumnsPresent: parsedSheet.dayColumnsPresent,
         rows: subRows,
-        missingCodeRows: parsedSheet.missingCodeRows.filter(inRange),
-        unknownKindRows: parsedSheet.unknownKindRows.filter(inRange),
-        parseErrorCells: parsedSheet.parseErrorCells.filter(inRange),
-        internalMismatches: parsedSheet.internalMismatches.filter(inRange),
-        verifiedRowCount: subRows.filter(function (r) { return r.kind === 'HAZRI' || r.kind === 'MAAL'; }).length,
-        checkableRowCount: subRows.filter(function (r) { return r.kind === 'HAZRI' || r.kind === 'MAAL'; }).length,
-        lotTaggedCellCount: parsedSheet.lotTaggedCellCount
+        missingCodeRows: (parsedSheet.missingCodeRows || []).filter(function (m) { return m.sectionCardTag === tag; }),
+        unknownKindRows: (parsedSheet.unknownKindRows || []).filter(inSubRows),
+        parseErrorCells: (parsedSheet.parseErrorCells || []).filter(inSubRows),
+        internalMismatches: internalSub,
+        verifiedRowCount: Math.max(0, subCheckable - internalSub.length),
+        checkableRowCount: subCheckable,
+        lotTaggedCellCount: subLotCount,
+        sideHint: parsedSheet.sideHint || ''
       };
       return {
         id: prefix + '::' + tag,
@@ -870,6 +925,7 @@
         unitLabel: subLabel,
         shortLabel: cardShortLabel(tag),
         cardTag: tag,
+        sideHint: parsedSheet.sideHint || '',
         hasHeader: true,
         rowCount: subRows.length,
         parsedSheet: subPs
@@ -889,6 +945,15 @@
     return units;
   }
 
+  function sortUnitsNumerically(units) {
+    return units.slice().sort(function (a, b) {
+      var aValid = a.hasHeader && a.rowCount > 0 ? 0 : 1;
+      var bValid = b.hasHeader && b.rowCount > 0 ? 0 : 1;
+      if (aValid !== bValid) return aValid - bValid;
+      return cardTagNumber(a.cardTag) - cardTagNumber(b.cardTag);
+    });
+  }
+
   function buildUnitsFromWorkbooks(wbItems, sideLabel, XLSXLib) {
     var allUnits = [];
     var multiFile = wbItems.length > 1;
@@ -902,7 +967,27 @@
         allUnits.push(u);
       });
     });
-    return allUnits;
+    return sortUnitsNumerically(allUnits);
+  }
+
+  function splitCombinedWorkbook(wb, fileName, XLSXLib) {
+    var allUnits = buildUnitsFromWorkbooks([{ fileName: fileName || 'Combined.xlsx', wb: wb }], 'AUTO', XLSXLib);
+    var mamUnits = [];
+    var erpUnits = [];
+    allUnits.forEach(function (u) {
+      if (!u.hasHeader || u.rowCount === 0) return;
+      if (u.sideHint === 'MAM') mamUnits.push(u);
+      else if (u.sideHint === 'ERP') erpUnits.push(u);
+    });
+    // If either side was empty (mixed/ambiguous tab naming), keep all valid units available so user can choose freely
+    var validAll = allUnits.filter(function (u) { return u.hasHeader && u.rowCount > 0; });
+    if (!mamUnits.length) mamUnits = validAll.slice();
+    if (!erpUnits.length) erpUnits = validAll.slice();
+    return {
+      mamUnits: sortUnitsNumerically(mamUnits),
+      erpUnits: sortUnitsNumerically(erpUnits),
+      allUnits: allUnits
+    };
   }
 
   function aggregateSide(parsedSheets) {
@@ -1923,6 +2008,8 @@
             '<div class="mep-sub">Single card ya poori Master Excel (C-1 se C-13 sabhi sheets ya multiple files ek saath) upload karo — dropdown ya card chips se koi bhi Card compare karo. Har farak ke saath raw Row/Lot proof dikhega!</div>' +
           '</div>' +
           '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
+            '<input type="file" id="mepComboInput" accept=".xlsx,.xls,.csv" hidden>' +
+            '<button class="mep-btn" style="background:#0369a1;color:#fff" id="mepComboBtn" title="Ek hi Excel me MAM aur ERP dono ki sheets ho to yahan se upload karo">📦 1 Combined Master (MAM+ERP)</button>' +
             '<label style="display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:800;color:#334155;cursor:pointer"><input type="checkbox" id="mepAutoPairChk" checked> Auto-Pair Card (MAM ↔ ERP)</label>' +
             '<button class="mep-btn dark" id="mepCompareBtn" disabled>⚖️ Compare Sheets</button>' +
             '<button class="mep-btn green" id="mepExportBtn" disabled>⬇ Download Excel</button>' +
@@ -1982,6 +2069,8 @@
 
     if (q('mepMamBtn')) q('mepMamBtn').onclick = function () { var inp = q('mepMamInput'); if (inp) { inp.value = ''; inp.click(); } };
     if (q('mepErpBtn')) q('mepErpBtn').onclick = function () { var inp = q('mepErpInput'); if (inp) { inp.value = ''; inp.click(); } };
+    if (q('mepComboBtn')) q('mepComboBtn').onclick = function () { var inp = q('mepComboInput'); if (inp) { inp.value = ''; inp.click(); } };
+    if (q('mepComboInput')) q('mepComboInput').onchange = function (e) { if (e.target.files && e.target.files[0]) loadCombinedFile(e.target.files[0]); };
     if (q('mepMamInput')) q('mepMamInput').onchange = function (e) { if (e.target.files && e.target.files.length) loadSideFiles('mam', e.target.files); };
     if (q('mepErpInput')) q('mepErpInput').onchange = function (e) { if (e.target.files && e.target.files.length) loadSideFiles('erp', e.target.files); };
 
@@ -2044,6 +2133,34 @@
     });
 
     render();
+  }
+
+  async function loadCombinedFile(file) {
+    if (!file || typeof XLSX === 'undefined') return;
+    try {
+      var buf = await file.arrayBuffer();
+      var wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellDates: false });
+      var split = splitCombinedWorkbook(wb, file.name, XLSX);
+      uiState.mamFiles = [file];
+      uiState.erpFiles = [file];
+      uiState.mamWorkbooks = [{ fileName: file.name, wb: wb }];
+      uiState.erpWorkbooks = [{ fileName: file.name, wb: wb }];
+      uiState.mamUnits = split.mamUnits;
+      uiState.erpUnits = split.erpUnits;
+      uiState.mamSelectedIds = ['__ALL__'];
+      uiState.erpSelectedIds = ['__ALL__'];
+      uiState.mamSelectedSheet = '__ALL__';
+      uiState.erpSelectedSheet = '__ALL__';
+      if (q('mepMamMeta')) q('mepMamMeta').textContent = file.name + ' (Combined) · ' + split.mamUnits.length + ' MAM card(s)';
+      if (q('mepErpMeta')) q('mepErpMeta').textContent = file.name + ' (Combined) · ' + split.erpUnits.length + ' ERP card(s)';
+      syncSideSelectorUI('mam');
+      syncSideSelectorUI('erp');
+      if (q('mepCompareBtn')) q('mepCompareBtn').disabled = !(uiState.mamUnits.length && uiState.erpUnits.length);
+      runCompareIfReady();
+    } catch (err) {
+      console.error(err);
+      alert('Combined file read nahi ho payi: ' + (err && err.message ? err.message : String(err)));
+    }
   }
 
   async function loadSideFiles(side, fileList) {
@@ -2436,6 +2553,8 @@
     parseSingleWorksheet: parseSingleWorksheet,
     extractWorkbookUnits: extractWorkbookUnits,
     buildUnitsFromWorkbooks: buildUnitsFromWorkbooks,
+    splitCombinedWorkbook: splitCombinedWorkbook,
+    extractCardTagFromLoc: extractCardTagFromLoc,
     compareMamVsErp: compareMamVsErp,
     reconcileUnitLists: reconcileUnitLists,
     reconcileWorkbooks: reconcileWorkbooks,

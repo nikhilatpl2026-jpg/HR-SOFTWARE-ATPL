@@ -433,3 +433,77 @@ test('V3 Master & 100% Proof: stacked C-1/C-2 single-tab, multi-tab C-1..C-13, C
     assert.ok(realRes.proof.erpLotCellsCount > 0);
   }
 });
+
+test('V3.1 Flat Master Sheet & Combined MAM+ERP Workbook: extracts C-1..C-13 from Machine Code, sorts numerically & splits combined workbook', () => {
+  // 1. Flat single-tab ERP sheet containing C-1, C-2, C-10, C-13 mixed in ONE table (no separate tabs or Card banners!)
+  const erpFlatBuf = buildXlsxBuffer([{
+    name: 'Sheet1',
+    rows: [
+      ['#', 'Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'Shift', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+      [1, 1301, 'Thirteen Worker', 'C13C', 'Card', 'D', 1, 1, 1, 1, 1, '₹ 18,100.00', 0, 3017],
+      [2, 201, 'Two Worker', 'C2C', 'Card', 'D', 1, 1, '', 1, 1, '₹ 18,100.00', 0, 2413],
+      [3, 1001, 'Ten Worker', 'C10W', 'Winder', 'D', '150 (Lot: 77)', '', '', '', '', '₹2.25 / kg', 150, 337.5],
+      [4, 101, 'One Worker', 'C1C', 'Card', 'D', 1, 1, 1, 1, 1, '₹ 15,000.00', 0, 2500]
+    ]
+  }]);
+  const erpWb = XLSX.read(erpFlatBuf, { type: 'buffer' });
+  const erpUnits = rec.buildUnitsFromWorkbooks([{ fileName: 'ERP_ALL.xlsx', wb: erpWb }], 'ERP', XLSX);
+  // Sorted numerically C-1, C-2, C-10, C-13 (never lexicographical C-10 before C-2!)
+  assert.deepEqual(erpUnits.map((u) => u.cardTag), ['CARD_1', 'CARD_2', 'CARD_10', 'CARD_13']);
+  assert.deepEqual(erpUnits.map((u) => u.shortLabel), ['C-1', 'C-2', 'C-10', 'C-13']);
+
+  // Real attached ERP CSV (Sheet1) detects CARD_13 cleanly via Machine Code (C13*)
+  const erpCsv = '/app/applet/public/assets/aistudio/mam_vs_erp_finalCLAUDE2_0414ad43.csv';
+  if (fs.existsSync(erpCsv)) {
+    const csvWb = XLSX.read(fs.readFileSync(erpCsv), { type: 'buffer' });
+    const csvUnits = rec.buildUnitsFromWorkbooks([{ fileName: 'erp.csv', wb: csvWb }], 'ERP', XLSX);
+    assert.equal(csvUnits.length, 1);
+    assert.equal(csvUnits[0].cardTag, 'CARD_13');
+    assert.equal(csvUnits[0].shortLabel, 'C-13');
+  }
+
+  // 2. Single Combined Excel workbook containing BOTH MAM sheets (C-1, C-13) & ERP sheets (C-1, C-13)
+  const comboBuf = buildXlsxBuffer([
+    {
+      name: 'MAM C-1',
+      rows: [
+        ['Code', 'Card No. 1', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+        [101, 'One Worker', 'C1C', 1, 1, 1, 1, 1, 5, 15000, 2500]
+      ]
+    },
+    {
+      name: 'MAM C-13',
+      rows: [
+        ['Code', 'Card No. 13', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+        [1301, 'Thirteen Worker', 'C13C', 1, 1, 1, '', 1, 4, 18100, 2413]
+      ]
+    },
+    {
+      name: 'ERP C-1',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        [101, 'One Worker', 'C1C', 1, 1, 1, 1, 1, '₹ 15,000.00', 0, 2500]
+      ]
+    },
+    {
+      name: 'ERP C-13',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        [1301, 'Thirteen Worker', 'C13C', 1, 1, 1, 1, 1, '₹ 18,100.00', 0, 3017]
+      ]
+    }
+  ]);
+  const comboWb = XLSX.read(comboBuf, { type: 'buffer' });
+  const split = rec.splitCombinedWorkbook(comboWb, 'Combined_Master.xlsx', XLSX);
+  assert.deepEqual(split.mamUnits.map((u) => u.cardTag), ['CARD_1', 'CARD_13']);
+  assert.deepEqual(split.erpUnits.map((u) => u.cardTag), ['CARD_1', 'CARD_13']);
+
+  const c13Compare = rec.reconcileUnitLists(split.mamUnits, split.erpUnits, {
+    mamUnitIds: [split.mamUnits[1].id],
+    erpUnitIds: [split.erpUnits[1].id]
+  });
+  assert.equal(c13Compare.employees.length, 1);
+  assert.equal(c13Compare.employees[0].code, '1301');
+  assert.equal(c13Compare.employees[0].hazriDiffDates[0].dateNum, 4);
+  assert.ok(c13Compare.employees[0].hazriDiffDates[0].whatMissed.includes('MAM me 1 hazri chhoot gayi'));
+});
