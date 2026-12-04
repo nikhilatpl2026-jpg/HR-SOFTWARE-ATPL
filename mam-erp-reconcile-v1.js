@@ -1850,6 +1850,25 @@
     });
     XLSXLib.utils.book_append_sheet(wb, XLSXLib.utils.aoa_to_sheet(diagRows), 'Pata_Nahi_Alerts');
 
+    wb.SheetNames.forEach(function (sn) {
+      var ws = wb.Sheets[sn];
+      var aoa = XLSXLib.utils.sheet_to_json(ws, { header: 1 });
+      if (aoa && aoa.length) {
+        var cols = [];
+        var maxCols = aoa.reduce(function (m, r) { return Math.max(m, r.length); }, 0);
+        for (var c = 0; c < maxCols; c++) {
+          var w = 10;
+          for (var r = 0; r < Math.min(aoa.length, 250); r++) {
+            var val = aoa[r][c] == null ? '' : String(aoa[r][c]);
+            w = Math.max(w, Math.min(44, val.length + 3));
+          }
+          cols.push({ wch: w });
+        }
+        ws['!cols'] = cols;
+        ws['!autofilter'] = { ref: XLSXLib.utils.encode_range({ r: 0, c: 0 }, { r: aoa.length - 1, c: Math.max(0, maxCols - 1) }) };
+      }
+    });
+
     return wb;
   }
 
@@ -1919,7 +1938,8 @@
     s.id = 'mepStyle';
     s.textContent =
       '#page-mamerpcompare{font-family:Inter,system-ui,-apple-system,sans-serif}' +
-      '.mep-wrap{max-width:1460px;margin:0 auto;padding:12px 4px 36px}' +
+      '#page-mamerpcompare.active{display:flex!important;flex-direction:column!important;flex:1 1 auto!important;min-height:0!important;height:100%!important;overflow-y:auto!important;overflow-x:hidden!important}' +
+      '.mep-wrap{width:100%;max-width:1460px;margin:0 auto;padding:12px 14px 64px;box-sizing:border-box}' +
       '.mep-head{background:#fff;border:1px solid #e2e8f0;border-radius:12px;padding:14px 18px;margin-bottom:12px;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;box-shadow:0 1px 3px rgba(15,23,42,.04)}' +
       '.mep-title{font-size:17px;font-weight:900;color:#0f172a}' +
       '.mep-sub{font-size:11px;color:#64748b;margin-top:3px;line-height:1.45}' +
@@ -1949,7 +1969,7 @@
       '.mep-kpi small{display:block;font-size:10px;font-weight:800;color:#64748b;text-transform:uppercase}' +
       '.mep-kpi b{display:block;font-size:19px;font-weight:900;color:#0f172a;margin-top:3px}' +
       '.mep-kpi span{display:block;font-size:10px;color:#64748b;margin-top:2px}' +
-      '.mep-bar{background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px 10px 0 0;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}' +
+      '.mep-bar{position:sticky;top:0;z-index:15;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px 10px 0 0;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;box-shadow:0 2px 6px rgba(15,23,42,.05)}' +
       '.mep-tabs{display:flex;gap:6px;flex-wrap:wrap}' +
       '.mep-tbtn{border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:7px;padding:6px 12px;font-size:11px;font-weight:800;cursor:pointer}' +
       '.mep-tbtn.active{background:#0f172a;color:#fff;border-color:#0f172a}' +
@@ -2062,6 +2082,7 @@
               '<option value="matched">100% Matched</option>' +
             '</select>' +
             '<input id="mepSearch" type="text" placeholder="Search Code / Name / Lot No...">' +
+            '<button class="mep-btn green" id="mepBarExportBtn" style="height:31px;padding:0 11px" disabled>⬇ Download Report</button>' +
           '</div>' +
         '</div>' +
         '<div class="mep-body" id="mepResults"></div>' +
@@ -2122,6 +2143,7 @@
 
     if (q('mepCompareBtn')) q('mepCompareBtn').onclick = runCompareIfReady;
     if (q('mepExportBtn')) q('mepExportBtn').onclick = exportExcel;
+    if (q('mepBarExportBtn')) q('mepBarExportBtn').onclick = exportExcel;
     if (q('mepFilterSel')) q('mepFilterSel').onchange = function () { uiState.filter = this.value || 'all'; render(); };
     if (q('mepSearch')) q('mepSearch').oninput = function () { uiState.search = cleanText(this.value).toLowerCase(); render(); };
     Array.prototype.forEach.call(pg.querySelectorAll('.mep-tbtn'), function (b) {
@@ -2322,6 +2344,7 @@
         erpAllUnits: uiState.erpUnits
       });
       if (q('mepExportBtn')) q('mepExportBtn').disabled = false;
+      if (q('mepBarExportBtn')) q('mepBarExportBtn').disabled = false;
       render();
     } catch (err) {
       console.error(err);
@@ -2334,7 +2357,23 @@
     if (!uiState.result || typeof XLSX === 'undefined') return;
     var wb = buildExportWorkbook(uiState.result, XLSX);
     if (!wb) return;
-    XLSX.writeFile(wb, 'MAM_vs_ERP_Match_Report.xlsx');
+    var fname = 'MAM_vs_ERP_Match_Report.xlsx';
+    try {
+      if (typeof Blob !== 'undefined' && typeof URL !== 'undefined' && typeof URL.createObjectURL === 'function' && typeof document !== 'undefined') {
+        var bytes = XLSX.write(wb, { bookType: 'xlsx', type: 'array' });
+        var blob = new Blob([bytes], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement('a');
+        a.href = url;
+        a.download = fname;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        return;
+      }
+    } catch (_e) {}
+    XLSX.writeFile(wb, fname);
   }
 
   function statusBadge(st) {
@@ -2365,11 +2404,15 @@
     if (proofBox && res.proof) {
       var pr = res.proof;
       var okProof = pr.zeroLotLeakProof;
+      var mamProofTxt = pr.mamCheckableRows > 0
+        ? ('MAM ' + pr.mamVerifiedRows + '/' + pr.mamCheckableRows + ' rows exact D1..D31 sum')
+        : ('MAM ' + sm.totalMamHazri + ' hazri, ' + fmtNum(sm.totalMamMaal) + ' kg');
+      var erpProofTxt = pr.erpCheckableRows > 0
+        ? ('ERP ' + pr.erpVerifiedRows + '/' + pr.erpCheckableRows + ' rows exact (' + pr.erpLotCellsCount + ' Lot-tagged cells parsed with ZERO Lot-leak into Maal!)')
+        : ('ERP ' + pr.erpLotCellsCount + ' Lot-tagged cells parsed cleanly');
       proofBox.innerHTML =
         '<div class="mep-proof ' + (okProof ? '' : 'warn') + '">' +
-          '<span>' + (okProof ? '✅ 100% Math Cross-Proof Verified:' : '⚠️ Cross-Proof Check:') +
-            ' MAM ' + pr.mamVerifiedRows + '/' + pr.mamCheckableRows + ' rows exact D1..D31 sum' +
-            ' | ERP ' + pr.erpVerifiedRows + '/' + pr.erpCheckableRows + ' rows exact (' + pr.erpLotCellsCount + ' Lot-tagged cells parsed with ZERO Lot-leak into Maal!)</span>' +
+          '<span>' + (okProof ? '✅ 100% Math Cross-Proof Verified:' : '⚠️ Cross-Proof Check:') + ' ' + mamProofTxt + ' | ' + erpProofTxt + '</span>' +
           '<span>📊 ' + esc(res.mamSheetsSelected.join(', ')) + ' ↔ ' + esc(res.erpSheetsSelected.join(', ')) + '</span>' +
         '</div>';
     }

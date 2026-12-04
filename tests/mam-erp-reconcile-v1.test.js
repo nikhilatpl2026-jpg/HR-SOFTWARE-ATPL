@@ -507,3 +507,32 @@ test('V3.1 Flat Master Sheet & Combined MAM+ERP Workbook: extracts C-1..C-13 fro
   assert.equal(c13Compare.employees[0].hazriDiffDates[0].dateNum, 4);
   assert.ok(c13Compare.employees[0].hazriDiffDates[0].whatMissed.includes('MAM me 1 hazri chhoot gayi'));
 });
+
+test('V3.2 UI scroll & Report Download: desktop overflow-y scroll enabled, sticky Download Report button present & exported workbook has !cols + !autofilter', () => {
+  const code = fs.readFileSync(path.join(ROOT, 'mam-erp-reconcile-v1.js'), 'utf8');
+  assert.ok(code.includes('#page-mamerpcompare.active{'), 'Active page rule must exist');
+  assert.ok(code.includes('overflow-y:auto!important'), 'Desktop active page must allow vertical scroll');
+  assert.ok(code.includes('id="mepBarExportBtn"'), 'Sticky toolbar must contain Download Report button');
+
+  const mamBuf = buildXlsxBuffer([{
+    name: 'Card 6',
+    rows: [
+      ['Code', 'Card No. 6', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+      [25815, 'Shrawan', 'C6SP', 100, 100, 100, 100, 100, 500, 2.25, 1125]
+    ]
+  }]);
+  const erpBuf = buildXlsxBuffer([{
+    name: 'Card 6',
+    rows: [
+      ['Employee Code', 'Employee', 'Machine Code', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+      [25815, 'Shrawan', 'C6SP', '100 (Lot: 0054)', '100 (Lot: 0054)', '100 (Lot: 0054)', '100 (Lot: 0054)', '153 (Lot: 0054)', '₹2.25 / kg', 553, 1244.25]
+    ]
+  }]);
+  const res = rec.reconcileBuffers(mamBuf, erpBuf, { XLSX, mamSheet: 'Card 6', erpSheet: 'Card 6' });
+  const wb = rec.buildExportWorkbook(res, XLSX);
+  wb.SheetNames.forEach((sn) => {
+    const ws = wb.Sheets[sn];
+    assert.ok(Array.isArray(ws['!cols']) && ws['!cols'].length > 0, `${sn} must have !cols widths`);
+    assert.ok(ws['!autofilter'] && ws['!autofilter'].ref, `${sn} must have !autofilter`);
+  });
+});
