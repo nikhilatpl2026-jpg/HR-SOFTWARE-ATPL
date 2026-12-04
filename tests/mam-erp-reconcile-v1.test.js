@@ -536,3 +536,139 @@ test('V3.2 UI scroll & Report Download: desktop overflow-y scroll enabled, stick
     assert.ok(ws['!autofilter'] && ws['!autofilter'].ref, `${sn} must have !autofilter`);
   });
 });
+
+test('V3.3 regression: zero-checkable MAM card (mamCheckableRows===0) renders proof & table without sm TDZ crash + Combined workbook retains D1..D31 & ambiguous sheets', async () => {
+  // 1. Combined workbook with: MAM C-6 (no Days/TotalWeight col -> checkableRowCount===0), ERP Sheet4 (D1..D5 headers only -> sideHint ERP), and ambiguous SheetX (DD/MM dates -> never dropped!)
+  const comboBuf = buildXlsxBuffer([
+    {
+      name: 'mam card 06',
+      rows: [
+        ['Code', 'Card No. 6', 'Loctation', '1', '2', '3', '4', '5', 'Salry', 'Total'],
+        [25815, 'Shrawan', 'C6SP', 100, 100, 100, 100, 100, 2.25, 1125]
+      ]
+    },
+    {
+      name: 'erp card no 06',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+        [25815, 'Shrawan', 'C6SP', '100 (Lot: 0054)', '100 (Lot: 0054)', '100 (Lot: 0054)', '100 (Lot: 0054)', '153 (Lot: 0054)', '₹2.25 / kg', 553, 1244.25]
+      ]
+    },
+    {
+      name: 'Sheet4',
+      rows: [
+        ['Code', 'Employee', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate'],
+        [7701, 'Generic D-Col Worker', 1, 1, 1, 1, 1, 15000]
+      ]
+    },
+    {
+      name: 'SheetAmbig',
+      rows: [
+        ['Code', 'Name', '01/11', '02/11', '03/11', '04/11', '05/11'],
+        [8801, 'Ambig Sheet Worker', 1, 1, 1, 1, 1]
+      ]
+    }
+  ]);
+  const comboWb = XLSX.read(comboBuf, { type: 'buffer' });
+  const split = rec.splitCombinedWorkbook(comboWb, 'mam vs erp final.xlsx', XLSX);
+  assert.ok(split.erpUnits.some((u) => u.sheetName === 'Sheet4'), 'Sheet4 with D1..D5 headers must be in erpUnits');
+  assert.ok(split.mamUnits.some((u) => u.sheetName === 'SheetAmbig'), 'Ambiguous valid sheet must not be dropped from mamUnits');
+  assert.ok(split.erpUnits.some((u) => u.sheetName === 'SheetAmbig'), 'Ambiguous valid sheet must not be dropped from erpUnits');
+
+  // 2. Full browser VM render() test with mamCheckableRows === 0 (reproduces previous Reference/TypeError on sm.totalMamHazri)
+  const code = fs.readFileSync(path.join(ROOT, 'mam-erp-reconcile-v1.js'), 'utf8');
+  const elements = {};
+  function mkEl(tag, id) {
+    const obj = {
+      tagName: String(tag || 'DIV').toUpperCase(),
+      _id: id || '',
+      get id() { return this._id; },
+      set id(v) { this._id = String(v); elements[this._id] = this; },
+      _innerHTML: '',
+      get innerHTML() { return this._innerHTML; },
+      set innerHTML(v) { this._innerHTML = String(v); },
+      textContent: '',
+      value: '',
+      disabled: false,
+      checked: true,
+      style: {},
+      children: [],
+      attrs: {},
+      classList: {
+        set: new Set(),
+        add(c) { this.set.add(c); },
+        remove(c) { this.set.delete(c); },
+        toggle(c, on) { if (on) this.set.add(c); else this.set.delete(c); },
+        contains(c) { return this.set.has(c); }
+      },
+      setAttribute(k, v) { this.attrs[k] = String(v); if (k === 'id') elements[v] = this; },
+      getAttribute(k) { return this.attrs[k] || null; },
+      appendChild(ch) { this.children.push(ch); return ch; },
+      insertBefore(ch) { this.children.push(ch); return ch; },
+      querySelectorAll(sel) {
+        if (sel === '[id]') return Object.values(elements);
+        return [];
+      },
+      querySelector() { return null; }
+    };
+    return obj;
+  }
+  function registerIdsFromHtml(html) {
+    const re = /id="([^"]+)"/g;
+    let m;
+    while ((m = re.exec(html)) !== null) {
+      if (!elements[m[1]]) elements[m[1]] = mkEl('DIV', m[1]);
+    }
+  }
+  elements['cat-sal'] = mkEl('DIV', 'cat-sal');
+  const pg = mkEl('DIV', 'page-mamerpcompare');
+  Object.defineProperty(pg, 'innerHTML', {
+    get() { return this._innerHTML; },
+    set(v) { this._innerHTML = String(v); registerIdsFromHtml(this._innerHTML); }
+  });
+  elements['page-mamerpcompare'] = pg;
+  elements['arr-sal'] = mkEl('SPAN', 'arr-sal');
+
+  const win = {
+    document: {
+      readyState: 'complete',
+      head: mkEl('HEAD', 'head'),
+      body: mkEl('BODY', 'body'),
+      getElementById: (id) => elements[id] || null,
+      createElement: (tag) => mkEl(tag),
+      querySelector: () => mkEl('DIV'),
+      addEventListener() {}
+    },
+    XLSX,
+    goPage() { return true; },
+    setTimeout() {}
+  };
+  win.window = win;
+  win.globalThis = win;
+  vm.runInNewContext(code, win);
+
+  // Simulate Card 6 (mamCheckableRows === 0) comparison + render via UI controls
+  win.goPage('mamerpcompare');
+  const c6Mam = split.mamUnits.filter((u) => u.sheetName === 'mam card 06');
+  const c6Erp = split.erpUnits.filter((u) => u.sheetName === 'erp card no 06');
+  assert.equal(c6Mam[0].parsedSheet.checkableRowCount, 0, 'MAM card 06 has no Days/TotalWeight col so checkableRowCount===0');
+  const c6Res = win.ATPLMamErpReconcileV1.reconcileUnitLists(c6Mam, c6Erp, {
+    mamUnitIds: [c6Mam[0].id],
+    erpUnitIds: [c6Erp[0].id]
+  });
+  assert.equal(c6Res.proof.mamCheckableRows, 0);
+
+  // Trigger render through file input onchange on comboWb buffer
+  const fakeFile = {
+    name: 'mam vs erp final.xlsx',
+    async arrayBuffer() { return comboBuf.buffer.slice(comboBuf.byteOffset, comboBuf.byteOffset + comboBuf.byteLength); }
+  };
+  elements['mepComboInput'].onchange({ target: { files: [fakeFile] } });
+  await new Promise((r) => setTimeout(r, 40));
+  // Select specifically mam card 06 via dropdown handler
+  elements['mepMamSheetSel'].value = c6Mam[0].id;
+  elements['mepMamSheetSel'].onchange();
+  assert.ok(!elements['mepResults'].innerHTML.includes('Compare error'), 'Card 06 must NOT throw Compare error');
+  assert.ok(elements['mepResults'].innerHTML.includes('25815'), 'Card 06 table must render employee 25815');
+  assert.ok(elements['mepProofBar'].innerHTML.includes('500 kg'), 'Proof bar must render MAM fallback summary cleanly');
+});

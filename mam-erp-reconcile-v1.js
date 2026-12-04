@@ -329,6 +329,8 @@
     var totalExplicitCol = -1;
     var dayCols = {};
     var dayCount = 0;
+    var dPrefixCount = 0;
+    var plainDayCount = 0;
     var nameHeader = '';
 
     for (var c = 0; c <= maxC; c++) {
@@ -342,6 +344,8 @@
         if (!Object.prototype.hasOwnProperty.call(dayCols, dNum)) {
           dayCols[dNum] = c;
           dayCount++;
+          if (/^D\s*[-_.]?\s*0*(?:[1-9]|[12]\d|3[01])$/i.test(raw)) dPrefixCount++;
+          else if (/^0*(?:[1-9]|[12]\d|3[01])$/.test(raw)) plainDayCount++;
         }
         continue;
       }
@@ -378,9 +382,9 @@
         continue;
       }
       if (daysCol < 0 && (
-        h === 'days' || h === 'day' || h === 'total days' || h === 't days' ||
-        h === 'working days' || h === 'work days' || h === 'hazri' || h === 'total hazri' ||
-        h === 'attendance' || h === 'present' || h === 'present days'
+        h === 'days' || h === 'day' || h === 'day s' || h === 'total days' || h === 'total day' ||
+        h === 'tot days' || h === 't days' || h === 'working days' || h === 'work days' ||
+        h === 'hazri' || h === 'total hazri' || h === 'attendance' || h === 'present' || h === 'present days'
       )) {
         daysCol = c;
         continue;
@@ -397,8 +401,10 @@
         continue;
       }
       if (totalWeightCol < 0 && (
-        h === 'total weight' || h === 'weight' || h === 'total kg' || h === 'maal' ||
-        h === 'total maal' || h === 'wt' || h === 'total wt'
+        h === 'total weight' || h === 'weight' || h === 'weight kg' || h === 'total kg' ||
+        h === 'maal' || h === 'total maal' || h === 'wt' || h === 'total wt' ||
+        h === 'tot wt' || h === 't wt' || h === 'tot weight' || h === 't weight' ||
+        h === 'wight' || h === 'total wight' || h === 'total wt kg'
       )) {
         totalWeightCol = c;
         continue;
@@ -440,7 +446,9 @@
       rate: rateCol,
       totalWeight: totalWeightCol,
       total: totalCol,
-      dayCols: dayCols
+      dayCols: dayCols,
+      dPrefixCount: dPrefixCount,
+      plainDayCount: plainDayCount
     };
   }
 
@@ -848,9 +856,14 @@
       checkableRowCount: checkableRowCount,
       lotTaggedCellCount: lotTaggedCellCount,
       sideHint: sideHint || (
-        (hdr.machineName >= 0 || hdr.shift >= 0 || hdr.totalWeight >= 0 || lotTaggedCellCount > 0 || (hdr.code >= 0 && /^employee\s*code$/i.test(readCell(ws, hdr.row, hdr.code, XLSXLib).text)))
+        (hdr.machineName >= 0 || hdr.shift >= 0 || hdr.totalWeight >= 0 || lotTaggedCellCount > 0 ||
+         (hdr.dPrefixCount >= 5 && hdr.plainDayCount === 0) ||
+         (hdr.code >= 0 && /^employee\s*code$/i.test(readCell(ws, hdr.row, hdr.code, XLSXLib).text)))
           ? 'ERP'
-          : ((hdr.loc >= 0 && /loctation/i.test(readCell(ws, hdr.row, hdr.loc, XLSXLib).text)) || /^card\s*no/i.test(hdr.nameHeader || '') || (hdr.rate >= 0 && /salry/i.test(readCell(ws, hdr.row, hdr.rate, XLSXLib).text))
+          : ((hdr.loc >= 0 && /loctation/i.test(readCell(ws, hdr.row, hdr.loc, XLSXLib).text)) ||
+             /^card\s*no/i.test(hdr.nameHeader || '') ||
+             (hdr.rate >= 0 && /salry/i.test(readCell(ws, hdr.row, hdr.rate, XLSXLib).text)) ||
+             (hdr.plainDayCount >= 5 && hdr.dPrefixCount === 0 && lotTaggedCellCount === 0)
             ? 'MAM' : '')
       )
     };
@@ -978,6 +991,10 @@
       if (!u.hasHeader || u.rowCount === 0) return;
       if (u.sideHint === 'MAM') mamUnits.push(u);
       else if (u.sideHint === 'ERP') erpUnits.push(u);
+      else {
+        mamUnits.push(u);
+        erpUnits.push(u);
+      }
     });
     // If either side was empty (mixed/ambiguous tab naming), keep all valid units available so user can choose freely
     var validAll = allUnits.filter(function (u) { return u.hasHeader && u.rowCount > 0; });
@@ -2271,9 +2288,12 @@
       chipBox.style.display = 'flex';
       var isAll = selIds.indexOf('__ALL__') >= 0;
       var cHtml = '<button type="button" class="mep-chip ' + (isAll ? 'active' : '') + '" data-uid="__ALL__">All (' + dataUnits.length + ')</button>';
+      var lblCount = {};
+      dataUnits.forEach(function (u) { lblCount[u.shortLabel] = (lblCount[u.shortLabel] || 0) + 1; });
       dataUnits.forEach(function (u) {
         var active = !isAll && selIds.indexOf(u.id) >= 0;
-        cHtml += '<button type="button" class="mep-chip ' + (active ? 'active' : '') + '" data-uid="' + esc(u.id) + '" title="' + esc(u.unitLabel + ' - ' + u.rowCount + ' rows') + '">' + esc(u.shortLabel) + '</button>';
+        var chipText = lblCount[u.shortLabel] > 1 && u.sheetName ? (u.shortLabel + ' · ' + cleanText(u.sheetName).slice(0, 14)) : u.shortLabel;
+        cHtml += '<button type="button" class="mep-chip ' + (active ? 'active' : '') + '" data-uid="' + esc(u.id) + '" title="' + esc(u.unitLabel + ' - ' + u.rowCount + ' rows') + '">' + esc(chipText) + '</button>';
       });
       cHtml += '<button type="button" class="mep-chip mode ' + (multiMode ? 'on' : '') + '" data-uid="__MULTIMODE__">' + (multiMode ? '✓ Multi-Pick ON' : '+ Multi-Pick') + '</button>';
       chipBox.innerHTML = cHtml;
@@ -2348,6 +2368,16 @@
       render();
     } catch (err) {
       console.error(err);
+      uiState.result = null;
+      if (q('mepProofBar')) q('mepProofBar').innerHTML = '';
+      if (q('mepWarnings')) q('mepWarnings').innerHTML = '';
+      if (q('mepExportBtn')) q('mepExportBtn').disabled = true;
+      if (q('mepBarExportBtn')) q('mepBarExportBtn').disabled = true;
+      if (q('mepKpiEmp')) q('mepKpiEmp').textContent = '0';
+      if (q('mepKpiHazri')) q('mepKpiHazri').textContent = '0';
+      if (q('mepKpiMaal')) q('mepKpiMaal').textContent = '0';
+      if (q('mepKpiDates')) q('mepKpiDates').textContent = '0';
+      if (q('mepKpiAlerts')) q('mepKpiAlerts').textContent = '0';
       var box = q('mepResults');
       if (box) box.innerHTML = '<div class="mep-empty"><div>⚠️</div><b>Compare error</b><span>' + esc(err && err.message ? err.message : String(err)) + '</span></div>';
     }
@@ -2397,16 +2427,20 @@
     if (!res) {
       if (proofBox) proofBox.innerHTML = '';
       if (warnBox) warnBox.innerHTML = '';
+      if (q('mepExportBtn')) q('mepExportBtn').disabled = true;
+      if (q('mepBarExportBtn')) q('mepBarExportBtn').disabled = true;
       box.innerHTML = '<div class="mep-empty"><div style="font-size:36px">⚖️</div><b>MAM aur ERP dono sheets upload karo</b><span>Single sheet ya poori Master Excel (C-1 se C-13) upload karo — dropdown ya card buttons se kisi bhi Card ko compare karo.</span></div>';
       return;
     }
+
+    var sm = res.summary || {};
 
     if (proofBox && res.proof) {
       var pr = res.proof;
       var okProof = pr.zeroLotLeakProof;
       var mamProofTxt = pr.mamCheckableRows > 0
         ? ('MAM ' + pr.mamVerifiedRows + '/' + pr.mamCheckableRows + ' rows exact D1..D31 sum')
-        : ('MAM ' + sm.totalMamHazri + ' hazri, ' + fmtNum(sm.totalMamMaal) + ' kg');
+        : ('MAM ' + fmtNum(sm.totalMamHazri) + ' hazri, ' + fmtNum(sm.totalMamMaal) + ' kg');
       var erpProofTxt = pr.erpCheckableRows > 0
         ? ('ERP ' + pr.erpVerifiedRows + '/' + pr.erpCheckableRows + ' rows exact (' + pr.erpLotCellsCount + ' Lot-tagged cells parsed with ZERO Lot-leak into Maal!)')
         : ('ERP ' + pr.erpLotCellsCount + ' Lot-tagged cells parsed cleanly');
@@ -2422,8 +2456,6 @@
         return '<div class="mep-warnbox">' + esc(w) + '</div>';
       }).join('');
     }
-
-    var sm = res.summary;
     if (q('mepKpiEmp')) q('mepKpiEmp').textContent = String(sm.totalEmployees);
     if (q('mepKpiEmpSub')) q('mepKpiEmpSub').textContent = sm.commonEmployees + ' common codes · ' + sm.matchedClean + ' exact match';
     if (q('mepKpiHazri')) q('mepKpiHazri').textContent = String(sm.hazriMismatchCount);
