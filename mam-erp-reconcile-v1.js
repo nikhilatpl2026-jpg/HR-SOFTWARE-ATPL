@@ -1461,6 +1461,9 @@
       var eOther = erpOtherAgg ? erpOtherAgg.byCode[code] : null;
       var mamMachinesList = mEmp ? Object.keys(mEmp.machines || {}) : [];
       var erpMachinesList = eEmp ? Object.keys(eEmp.machines || {}) : [];
+      var crossCardMamHazri = 0;
+      var crossCardErpHazri = 0;
+      var crossCardHazriNotes = [];
 
       for (var di = 0; di < allDays.length; di++) {
         var day = allDays[di];
@@ -1481,21 +1484,6 @@
 
         var dayMamMac = collectDayMachineInfo(mHSrc.concat(mMEnt), mamMachinesList);
         var dayErpMac = collectDayMachineInfo(eHSrc.concat(eMEnt), erpMachinesList);
-        if (mH > 0 || eH > 0 || mM > 0 || eM > 0 || hasErrM || hasErrE) {
-          timeline.push({
-            day: day,
-            mH: mH,
-            eH: eH,
-            mM: mM,
-            eM: eM,
-            mamMachine: dayMamMac.activeText,
-            erpMachine: dayErpMac.activeText,
-            mamHazriDetail: formatHazriSourceProof(mHSrc),
-            erpHazriDetail: formatHazriSourceProof(eHSrc),
-            mamMaalDetail: formatMaalSourceProof(mMEnt),
-            erpMaalDetail: formatMaalSourceProof(eMEnt)
-          });
-        }
 
         if (hasErrM || hasErrE || hasUnkM || hasUnkE) {
           ambiguousDates.push({
@@ -1504,56 +1492,110 @@
           });
         }
 
-        // 1. Date-wise Hazri check
+        // 1. Date-wise Hazri check (with All-Sheets Cross-Card Hazri Verification for common employees!)
         var hDelta = round4(eH - mH);
+        var dayCrossNote = '';
         if (Math.abs(hDelta) > 0.005) {
-          var hWhat = '';
-          var hOtherNote = '';
-          if (mH > eH) {
-            var hMiss = round2(mH - eH);
-            hWhat = 'ERP me ' + fmtNum(hMiss) + ' hazri chhoot gayi';
-            if (eOther && eOther.dayHazri[day] > 0) {
-              hOtherNote = 'Unselected ERP ' + Object.keys(eOther.sheets).join(', ') + ' (' + formatHazriSourceProof(eOther.dayHazriSources[day]) + ') me D' + day + ' par ' + fmtNum(eOther.dayHazri[day]) + ' hazri mili (Card Shift!)';
-            }
-          } else {
-            var hExtra = round2(eH - mH);
-            hWhat = 'MAM me ' + fmtNum(hExtra) + ' hazri chhoot gayi (ERP me hai)';
-            if (mOther && mOther.dayHazri[day] > 0) {
-              hOtherNote = 'Unselected MAM ' + Object.keys(mOther.sheets).join(', ') + ' (' + formatHazriSourceProof(mOther.dayHazriSources[day]) + ') me D' + day + ' par ' + fmtNum(mOther.dayHazri[day]) + ' hazri mili (Card Shift!)';
+          var mOtherH = (mOther && mOther.dayHazri[day]) ? mOther.dayHazri[day] : 0;
+          var eOtherH = (eOther && eOther.dayHazri[day]) ? eOther.dayHazri[day] : 0;
+          var coveredCross = 0;
+          var effMH = mH;
+          var effEH = eH;
+          var crossProofText = '';
+
+          if (mEmp && eEmp) {
+            if (mH > eH && eOtherH > 0) {
+              coveredCross = round4(Math.max(0, Math.min(mH - eH, eOtherH - mOtherH)));
+              if (coveredCross > 0.005) {
+                effEH = round4(eH + coveredCross);
+                crossCardErpHazri = round4(crossCardErpHazri + coveredCross);
+                crossProofText = formatHazriSourceProof(eOther.dayHazriSources[day]);
+                dayCrossNote = '+ ' + fmtNum(coveredCross) + ' hazri dusre ERP card [' + crossProofText + '] me mil gayi';
+                crossCardHazriNotes.push('D' + day + ': ' + fmtNum(coveredCross) + ' hazri ERP [' + crossProofText + '] par mili');
+              }
+            } else if (eH > mH && mOtherH > 0) {
+              coveredCross = round4(Math.max(0, Math.min(eH - mH, mOtherH - eOtherH)));
+              if (coveredCross > 0.005) {
+                effMH = round4(mH + coveredCross);
+                crossCardMamHazri = round4(crossCardMamHazri + coveredCross);
+                crossProofText = formatHazriSourceProof(mOther.dayHazriSources[day]);
+                dayCrossNote = '+ ' + fmtNum(coveredCross) + ' hazri dusre MAM card [' + crossProofText + '] me mil gayi';
+                crossCardHazriNotes.push('D' + day + ': ' + fmtNum(coveredCross) + ' hazri MAM [' + crossProofText + '] par mili');
+              }
             }
           }
-          var hCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE) ? 'PATA NAHI' : '100% SURE';
-          var hMamProof = formatHazriSourceProof(mHSrc);
-          var hErpProof = formatHazriSourceProof(eHSrc);
-          var hMamMac = collectDayMachineInfo(mHSrc, mamMachinesList);
-          var hErpMac = collectDayMachineInfo(eHSrc, erpMachinesList);
-          var hMacChanged = Boolean(hMamMac.hasDayMachine && hErpMac.hasDayMachine && normHeader(hMamMac.activeText) !== normHeader(hErpMac.activeText));
-          var hRow = {
-            code: code,
-            name: displayName,
-            type: 'Hazri',
-            dateNum: day,
-            dateLabel: 'Date ' + day,
-            mamVal: mH,
-            erpVal: eH,
-            diff: round2(hDelta),
-            mamDisplay: fmtNum(mH),
-            erpDisplay: fmtNum(eH),
-            diffDisplay: fmtSignedNum(hDelta, ''),
-            mamMachine: hMamMac.activeText,
-            erpMachine: hErpMac.activeText,
-            machineChanged: hMacChanged,
-            whatMissed: hWhat,
-            lotNo: '—',
-            lotNote: (hOtherNote ? hOtherNote + ' | ' : '') + 'MAM [' + hMamProof + '] vs ERP [' + hErpProof + ']',
-            mamProof: hMamProof,
-            erpProof: hErpProof,
-            otherCardNote: hOtherNote,
-            shiftNote: '',
-            certainty: hCertainty
-          };
-          hazriDiffDates.push(hRow);
-          dateDiffs.push(hRow);
+
+          var remHDelta = round4(effEH - effMH);
+          if (Math.abs(remHDelta) > 0.005) {
+            var hWhat = '';
+            var hOtherNote = '';
+            if (effMH > effEH) {
+              var hMiss = round2(effMH - effEH);
+              hWhat = 'ERP me ' + fmtNum(hMiss) + ' hazri chhoot gayi';
+              if (coveredCross > 0.005) {
+                hOtherNote = 'All-Sheets Check: ' + fmtNum(coveredCross) + ' hazri dusre ERP card (' + crossProofText + ') me mil gayi, baki ' + fmtNum(hMiss) + ' hazri genuinely chhooti hai';
+              } else if (eOtherH > 0) {
+                hOtherNote = 'Unselected ERP ' + Object.keys(eOther.sheets).join(', ') + ' (' + formatHazriSourceProof(eOther.dayHazriSources[day]) + ') me D' + day + ' par ' + fmtNum(eOtherH) + ' hazri mili (Card Shift!)';
+              }
+            } else {
+              var hExtra = round2(effEH - effMH);
+              hWhat = 'MAM me ' + fmtNum(hExtra) + ' hazri chhoot gayi (ERP me hai)';
+              if (coveredCross > 0.005) {
+                hOtherNote = 'All-Sheets Check: ' + fmtNum(coveredCross) + ' hazri dusre MAM card (' + crossProofText + ') me mil gayi, baki ' + fmtNum(hExtra) + ' hazri genuinely chhooti hai';
+              } else if (mOtherH > 0) {
+                hOtherNote = 'Unselected MAM ' + Object.keys(mOther.sheets).join(', ') + ' (' + formatHazriSourceProof(mOther.dayHazriSources[day]) + ') me D' + day + ' par ' + fmtNum(mOtherH) + ' hazri mili (Card Shift!)';
+              }
+            }
+            var hCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE) ? 'PATA NAHI' : '100% SURE';
+            var hMamProof = formatHazriSourceProof(mHSrc);
+            var hErpProof = formatHazriSourceProof(eHSrc);
+            var hMamMac = collectDayMachineInfo(mHSrc, mamMachinesList);
+            var hErpMac = collectDayMachineInfo(eHSrc, erpMachinesList);
+            var hMacChanged = Boolean(hMamMac.hasDayMachine && hErpMac.hasDayMachine && normHeader(hMamMac.activeText) !== normHeader(hErpMac.activeText));
+            var hRow = {
+              code: code,
+              name: displayName,
+              type: 'Hazri',
+              dateNum: day,
+              dateLabel: 'Date ' + day,
+              mamVal: effMH,
+              erpVal: effEH,
+              diff: round2(remHDelta),
+              mamDisplay: fmtNum(mH) + (crossCardMamHazri > 0 && effMH > mH ? ' (+' + fmtNum(effMH - mH) + ' other)' : ''),
+              erpDisplay: fmtNum(eH) + (crossCardErpHazri > 0 && effEH > eH ? ' (+' + fmtNum(effEH - eH) + ' other)' : ''),
+              diffDisplay: fmtSignedNum(remHDelta, ''),
+              mamMachine: hMamMac.activeText,
+              erpMachine: hErpMac.activeText,
+              machineChanged: hMacChanged,
+              whatMissed: hWhat,
+              lotNo: '—',
+              lotNote: (hOtherNote ? hOtherNote + ' | ' : '') + 'MAM [' + hMamProof + '] vs ERP [' + hErpProof + ']',
+              mamProof: hMamProof,
+              erpProof: hErpProof,
+              otherCardNote: hOtherNote,
+              shiftNote: '',
+              certainty: hCertainty
+            };
+            hazriDiffDates.push(hRow);
+            dateDiffs.push(hRow);
+          }
+        }
+
+        if (mH > 0 || eH > 0 || mM > 0 || eM > 0 || hasErrM || hasErrE || dayCrossNote) {
+          timeline.push({
+            day: day,
+            mH: mH,
+            eH: eH,
+            mM: mM,
+            eM: eM,
+            crossNote: dayCrossNote,
+            mamMachine: dayMamMac.activeText,
+            erpMachine: dayErpMac.activeText,
+            mamHazriDetail: formatHazriSourceProof(mHSrc) + (dayCrossNote ? ' | ' + dayCrossNote : ''),
+            erpHazriDetail: formatHazriSourceProof(eHSrc) + (dayCrossNote ? ' | ' + dayCrossNote : ''),
+            mamMaalDetail: formatMaalSourceProof(mMEnt),
+            erpMaalDetail: formatMaalSourceProof(eMEnt)
+          });
         }
 
         // 2. Date-wise Maal (kg) check
@@ -1645,9 +1687,18 @@
         certainty = 'PATA NAHI';
       }
 
+      var rawMamHazri = mamHazri;
+      var rawErpHazri = erpHazri;
+      if (crossCardMamHazri > 0.005 || crossCardErpHazri > 0.005) {
+        mamHazri = round2(rawMamHazri + crossCardMamHazri);
+        erpHazri = round2(rawErpHazri + crossCardErpHazri);
+        hazriDiff = round2(erpHazri - mamHazri);
+      }
+
       var smartVerdict = '';
       if (status === 'MATCHED') {
-        smartVerdict = 'OK (MAM = ERP) — Hazri (' + fmtNum(mamHazri) + ') aur Maal (' + fmtNum(mamMaal) + ' kg) dono 100% barabar hai.';
+        smartVerdict = 'OK (MAM = ERP) — Hazri (' + fmtNum(mamHazri) + ') aur Maal (' + fmtNum(mamMaal) + ' kg) dono 100% barabar hai.' +
+          (crossCardHazriNotes.length ? ' 🔄 All-Sheets Verified: ' + crossCardHazriNotes.join('; ') : '');
       } else if (status === 'FIXED_SALARY') {
         smartVerdict = 'Fixed Monthly Salary (₹' + fmtNum(mEmp.fixedSalaryTotal) + ') — daily hazri sheet me nahi lagti.';
       } else if (status === 'ONLY_MAM') {
@@ -1672,6 +1723,7 @@
             vParts.push('Maal: MAM ' + fmtNum(mamMaal) + ' kg vs ERP ' + fmtNum(erpMaal) + ' kg');
           }
         }
+        if (crossCardHazriNotes.length) vParts.push('🔄 All-Sheets Verified: ' + crossCardHazriNotes.join('; '));
         if (otherCardHints.length) vParts.push('🔄 ' + otherCardHints.join(' ; '));
         smartVerdict = vParts.join(' | ');
       }
@@ -1691,6 +1743,11 @@
         erpMachines: erpMachinesList,
         mamHazri: mamHazri,
         erpHazri: erpHazri,
+        rawMamHazri: rawMamHazri,
+        rawErpHazri: rawErpHazri,
+        crossCardMamHazri: round2(crossCardMamHazri),
+        crossCardErpHazri: round2(crossCardErpHazri),
+        crossCardHazriNotes: crossCardHazriNotes,
         hazriDiff: hazriDiff,
         mamMaal: mamMaal,
         erpMaal: erpMaal,
@@ -1818,15 +1875,30 @@
     var mamRes = resolveSelectedUnitsFromWorkbookUnits(mamUnits, opts, 'mam');
     var erpRes = resolveSelectedUnitsFromWorkbookUnits(erpUnits, opts, 'erp');
 
+    var selMamIds = {};
+    var selErpIds = {};
+    mamRes.selected.forEach(function (u) { selMamIds[u.id] = true; });
+    erpRes.selected.forEach(function (u) { selErpIds[u.id] = true; });
+    function dedupeUnsel(list, oppSelMap) {
+      var seen = {};
+      var out = [];
+      (list || []).forEach(function (u) {
+        if (!u || !u.hasHeader || u.rowCount <= 0) return;
+        if (oppSelMap[u.id] || seen[u.id]) return;
+        seen[u.id] = true;
+        out.push(u.parsedSheet);
+      });
+      return out;
+    }
     var extraUnselectedMam = (opts.mamAllUnits || []).filter(function (u) {
-      return mamRes.selected.indexOf(u) < 0 && u.hasHeader && u.rowCount > 0;
+      return !selMamIds[u.id] && u.hasHeader && u.rowCount > 0;
     });
     var extraUnselectedErp = (opts.erpAllUnits || []).filter(function (u) {
-      return erpRes.selected.indexOf(u) < 0 && u.hasHeader && u.rowCount > 0;
+      return !selErpIds[u.id] && u.hasHeader && u.rowCount > 0;
     });
 
-    var mamUnsel = (extraUnselectedMam.length ? extraUnselectedMam : mamRes.unselected).map(function (u) { return u.parsedSheet; });
-    var erpUnsel = (extraUnselectedErp.length ? extraUnselectedErp : erpRes.unselected).map(function (u) { return u.parsedSheet; });
+    var mamUnsel = dedupeUnsel(extraUnselectedMam.length ? extraUnselectedMam : mamRes.unselected, selErpIds);
+    var erpUnsel = dedupeUnsel(extraUnselectedErp.length ? extraUnselectedErp : erpRes.unselected, selMamIds);
 
     return compareMamVsErp(
       mamRes.selected.map(function (u) { return u.parsedSheet; }),
@@ -2603,7 +2675,8 @@
             '<div style="font-size:10px;color:#64748b">MAM: ' + esc(e.mamSheets.join(', ') || '—') + ' | ERP: ' + esc(e.erpSheets.join(', ') || '—') + '</div>' +
             '<div style="font-size:10px;color:#1e40af;font-weight:700;margin-top:2px">🔧 Machine: MAM [' + esc(mamMacSummary) + '] | ERP [' + esc(erpMacSummary) + ']</div>' +
             '<div><button class="mep-detbtn" data-emp="' + esc(e.code) + '">' + (uiState.expandedCode === e.code ? '▲ Hide D1–D31' : '🔍 D1–D31 Detail') + '</button></div></td>' +
-          '<td><b>' + fmtNum(e.mamHazri) + '</b> vs <b>' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.hazriDiff, 'hazri')) + '</div></td>' +
+          '<td><b>' + fmtNum(e.mamHazri) + '</b> vs <b>' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.hazriDiff, 'hazri')) + '</div>' +
+          ((e.crossCardErpHazri > 0 || e.crossCardMamHazri > 0) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 +' + fmtNum(Math.max(e.crossCardErpHazri, e.crossCardMamHazri)) + ' other card</div>' : '') + '</td>' +
           '<td><b>' + fmtNum(e.mamMaal) + ' kg</b> vs <b>' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.maalDiff, 'kg')) + '</div></td>' +
           '<td><div style="font-weight:800;margin-bottom:4px">' + esc(e.smartVerdict) + '</div>' + hBlock + mBlock + '</td>' +
           '<td>' + statusBadge(e.status) + '</td></tr>';
@@ -2645,7 +2718,8 @@
             '<div style="font-size:10px;color:#64748b">MAM: ' + esc(e.mamSheets.join(', ') || '—') + ' | ERP: ' + esc(e.erpSheets.join(', ') || '—') + '</div>' +
             '<div><button class="mep-detbtn" data-emp="' + esc(e.code) + '">' + (uiState.expandedCode === e.code ? '▲ Hide D1–D31' : '🔍 D1–D31 Detail') + '</button></div></td>' +
           '<td><div style="font-size:11px"><b>MAM:</b> <span class="mep-lot">' + esc(mamMacOk) + '</span></div><div style="font-size:11px;margin-top:3px"><b>ERP:</b> <span class="mep-lot">' + esc(erpMacOk) + '</span></div></td>' +
-          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamHazri) + ' = ERP ' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#15803d;font-weight:700">Attendance SAME ✅</div></td>' +
+          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamHazri) + ' = ERP ' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#15803d;font-weight:700">Attendance SAME ✅</div>' +
+          ((e.crossCardHazriNotes && e.crossCardHazriNotes.length) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 ' + esc(e.crossCardHazriNotes.join('; ')) + '</div>' : '') + '</td>' +
           '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamMaal) + ' kg = ERP ' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#15803d;font-weight:700">Maal SAME ✅</div></td>' +
           '<td><span class="mep-pill ok">✅ OK (MAM = ERP)</span></td>' +
         '</tr>';

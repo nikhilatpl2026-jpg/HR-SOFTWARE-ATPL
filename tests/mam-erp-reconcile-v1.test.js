@@ -860,3 +860,81 @@ test('V3.5 MAM present & ERP strictly blank on that date -> 100% SURE; partial E
   assert.equal(partD3.certainty, 'PATA NAHI');
   assert.equal(part.certainty, 'PATA NAHI');
 });
+
+test('V3.6 All-Sheets Hazri Cross-Card Check: settles D10 hazri found on another ERP/MAM card cleanly without false mismatch, while catching true missing hazri when both cards active', () => {
+  const mamBuf = buildXlsxBuffer([
+    {
+      name: 'MAM Card 11',
+      rows: [
+        ['Code', 'Card No. 11', 'Loctation', '8', '9', '10', '11', '12', 'Days', 'Salry', 'Total'],
+        // Emp 301: worked D8..D12 on MAM C-11 (5 hazri). On D10 ERP shifted him to ERP C-12 -> All-Sheets match -> OK!
+        [301, 'Shifted OneDay', 'C11C', 1, 1, 1, 1, 1, 5, 18100, 3017],
+        // Emp 302: worked D8..D12 on MAM C-11 AND ALSO worked D10 on MAM C-12 (total 2 on D10!), while ERP only has C-12 D10=1 -> MUST still flag 1 missed!
+        [302, 'DoubleCard Worker', 'C11C', 1, 1, 1, 1, 1, 5, 18100, 3017],
+        // Emp 303: worked D10 = 2 hazri on MAM C-11, 0 on ERP C-11, 1 on ERP C-12 -> settles 1, flags ONLY 1 missed!
+        [303, 'Partial Shift', 'C11C', 1, 1, 2, 1, 1, 6, 18100, 3620]
+      ]
+    },
+    {
+      name: 'MAM Card 12',
+      rows: [
+        ['Code', 'Card No. 12', 'Loctation', '8', '9', '10', '11', '12', 'Days', 'Salry', 'Total'],
+        [302, 'DoubleCard Worker', 'C12C', '', '', 1, '', '', 1, 18100, 603]
+      ]
+    }
+  ]);
+
+  const erpBuf = buildXlsxBuffer([
+    {
+      name: 'ERP Card 11',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D8', 'D9', 'D10', 'D11', 'D12', 'Rate', 'Total Weight', 'Salary'],
+        [301, 'Shifted OneDay', 'C11C', 'Card', 1, 1, '', 1, 1, '₹ 18,100.00', 0, 2413],
+        [302, 'DoubleCard Worker', 'C11C', 'Card', 1, 1, '', 1, 1, '₹ 18,100.00', 0, 2413],
+        [303, 'Partial Shift', 'C11C', 'Card', 1, 1, '', 1, 1, '₹ 18,100.00', 0, 2413]
+      ]
+    },
+    {
+      name: 'ERP Card 12',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D8', 'D9', 'D10', 'D11', 'D12', 'Rate', 'Total Weight', 'Salary'],
+        [301, 'Shifted OneDay', 'C12C', 'Card', '', '', 1, '', '', '₹ 18,100.00', 0, 603],
+        [302, 'DoubleCard Worker', 'C12C', 'Card', '', '', 1, '', '', '₹ 18,100.00', 0, 603],
+        [303, 'Partial Shift', 'C12C', 'Card', '', '', 1, '', '', '₹ 18,100.00', 0, 603]
+      ]
+    }
+  ]);
+
+  const mamUnits = rec.extractWorkbookUnits(XLSX.read(mamBuf, { type: 'buffer' }), 'MAM', 'MAM.xlsx', XLSX, 0);
+  const erpUnits = rec.extractWorkbookUnits(XLSX.read(erpBuf, { type: 'buffer' }), 'ERP', 'ERP.xlsx', XLSX, 0);
+
+  // Compare Card 11 ONLY (with all Master units available in mamAllUnits/erpAllUnits)
+  const c11 = rec.reconcileUnitLists(mamUnits, erpUnits, {
+    mamUnitIds: [mamUnits[0].id],
+    erpUnitIds: [erpUnits[0].id],
+    mamAllUnits: mamUnits,
+    erpAllUnits: erpUnits
+  });
+
+  // 301: D10 found on ERP Card 12 -> 0 Hazri diff, status MATCHED (OK)!
+  const e301 = c11.employees.find((e) => e.code === '301');
+  assert.equal(e301.status, 'MATCHED');
+  assert.equal(e301.hazriDiff, 0);
+  assert.equal(e301.hazriDiffDates.length, 0);
+  assert.equal(e301.crossCardErpHazri, 1);
+  assert.ok(e301.smartVerdict.includes('ERP Card 12'));
+
+  // 302: ERP Card 12 already consumed by MAM Card 12 -> STILL flags 1 missed hazri on D10!
+  const e302 = c11.employees.find((e) => e.code === '302');
+  assert.equal(e302.status, 'HAZRI_MISMATCH');
+  assert.equal(e302.hazriDiff, -1);
+  assert.equal(e302.hazriDiffDates.length, 1);
+  assert.equal(e302.hazriDiffDates[0].dateNum, 10);
+
+  // 303: MAM C-11 D10=2, ERP C-11 D10=0, ERP C-12 D10=1 -> settles 1, flags ONLY 1 missed!
+  const e303 = c11.employees.find((e) => e.code === '303');
+  assert.equal(e303.status, 'HAZRI_MISMATCH');
+  assert.equal(e303.hazriDiff, -1);
+  assert.equal(e303.hazriDiffDates[0].diff, -1);
+  assert.ok(e303.hazriDiffDates[0].whatMissed.includes('1 hazri chhoot gayi'));
+});
