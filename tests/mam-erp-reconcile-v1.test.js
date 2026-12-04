@@ -826,3 +826,37 @@ test('V3.4 OK status/tab & Machine tracking: OK (MAM=ERP) tab shows exact Maal+H
   assert.ok(elements['mepResults'].innerHTML.includes('C13R1 (Ring Frame)'));
   assert.ok(elements['mepResults'].innerHTML.includes('Alag Machine'));
 });
+
+test('V3.5 MAM present & ERP strictly blank on that date -> 100% SURE; partial ERP non-blank -> PATA NAHI', () => {
+  const mamBuf = buildXlsxBuffer([{
+    name: 'Card 3',
+    rows: [
+      ['Code', 'Card No. 3', 'Loctation', '1', '2', '3', '4', '5', 'Days', 'Salry', 'Total'],
+      // 25205 Krishnakanta: D17-like D2 has 479 kg on MAM and completely blank on ERP -> 100% SURE!
+      [25205, 'Krishnakanta', 'C3W', '', 479, '', '', '', 479, 2.25, 1078],
+      // 25206 Partial Case: D3 has 479 kg on MAM and 200 kg (NOT blank!) on ERP -> must stay PATA NAHI!
+      [25206, 'Partial Worker', 'C3W', '', '', 479, '', '', 479, 2.25, 1078]
+    ]
+  }]);
+  const erpBuf = buildXlsxBuffer([{
+    name: 'Card 3',
+    rows: [
+      ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D1', 'D2', 'D3', 'D4', 'D5', 'Rate', 'Total Weight', 'Salary'],
+      [25205, 'Krishnakanta', 'C3W', 'Winder', '479 (Lot: 3336)', '', '', '', '', '₹2.25 / kg', 479, 1078],
+      [25206, 'Partial Worker', 'C3W', 'Winder', '', '', '200 (Lot: 4444)', '', '', '₹2.25 / kg', 200, 450]
+    ]
+  }]);
+  const res = rec.reconcileBuffers(mamBuf, erpBuf, { XLSX, mamSheet: 'Card 3', erpSheet: 'Card 3' });
+
+  const krish = res.employees.find((e) => e.code === '25205');
+  const krishD2 = krish.maalDiffDates.find((d) => d.dateNum === 2);
+  assert.equal(krishD2.erpVal, 0);
+  assert.equal(krishD2.certainty, '100% SURE');
+  assert.equal(krish.certainty, '100% SURE');
+
+  const part = res.employees.find((e) => e.code === '25206');
+  const partD3 = part.maalDiffDates.find((d) => d.dateNum === 3);
+  assert.equal(partD3.erpVal, 200);
+  assert.equal(partD3.certainty, 'PATA NAHI');
+  assert.equal(part.certainty, 'PATA NAHI');
+});

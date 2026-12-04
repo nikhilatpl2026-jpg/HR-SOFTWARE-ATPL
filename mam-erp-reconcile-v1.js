@@ -1289,7 +1289,13 @@
     }
     var anyMamLot = mamEntries.some(function (e) { return Boolean(e.lot); });
     if (!anyMamLot) {
-      return { lotText: 'pata nahi', note: 'MAM sheet me Lot No nahi diya hai (ERP me ' + fmtNum(missingWt) + ' kg chhoota)', exact: false };
+      return {
+        lotText: 'pata nahi',
+        note: erpDayMaal <= 0.005
+          ? ('Us date par ERP bilkul blank hai — MAM me ' + fmtNum(missingWt) + ' kg pakka chhoota (MAM me Lot No nahi hota)')
+          : ('MAM sheet me Lot No nahi diya hai (ERP partial ' + fmtNum(erpDayMaal) + ' kg vs MAM ' + fmtNum(mamDayMaal) + ' kg)'),
+        exact: false
+      };
     }
     if (erpDayMaal <= 0.005 && mamEntries.every(function (e) { return Boolean(e.lot); })) {
       return {
@@ -1570,7 +1576,10 @@
             }
           }
           if (lotInfo.lotText) missedLotsMap[lotInfo.lotText] = true;
-          var mCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE || lotInfo.lotText === 'pata nahi') ? 'PATA NAHI' : '100% SURE';
+          var erpMaalBlankOnDay = (mM > eM) && eM <= 0.005 && (!eMEnt || eMEnt.length === 0);
+          var mCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE)
+            ? 'PATA NAHI'
+            : (erpMaalBlankOnDay ? '100% SURE' : (lotInfo.lotText === 'pata nahi' ? 'PATA NAHI' : '100% SURE'));
           var mMamProof = formatMaalSourceProof(mMEnt);
           var mErpProof = formatMaalSourceProof(eMEnt);
           var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList);
@@ -1631,7 +1640,7 @@
         (mEmp && mEmp.unknownRows > 0) ||
         (eEmp && eEmp.unknownRows > 0) ||
         ambiguousDates.length > 0 ||
-        maalDiffDates.some(function (d) { return d.lotNo === 'pata nahi'; })
+        maalDiffDates.some(function (d) { return d.certainty !== '100% SURE'; })
       ) {
         certainty = 'PATA NAHI';
       }
@@ -2158,6 +2167,8 @@
               '<option value="hazri">Sirf Hazri Farak</option>' +
               '<option value="maal">Sirf Maal (kg) Farak</option>' +
               '<option value="onlyone">Sirf Ek Sheet Me (Missing Code)</option>' +
+              '<option value="surefarak">✅ Sirf 100% SURE Farak</option>' +
+              '<option value="patanahi">⚠️ Sirf PATA NAHI Farak</option>' +
               '<option value="matched">✅ Sirf OK (MAM = ERP)</option>' +
             '</select>' +
             '<input id="mepSearch" type="text" placeholder="Search Code / Name / Machine / Lot...">' +
@@ -2554,6 +2565,8 @@
         if (uiState.filter === 'hazri') return e.hazriDiffDates.length > 0;
         if (uiState.filter === 'maal') return e.maalDiffDates.length > 0;
         if (uiState.filter === 'onlyone') return e.status === 'ONLY_MAM' || e.status === 'ONLY_ERP';
+        if (uiState.filter === 'surefarak') return e.status !== 'MATCHED' && e.status !== 'FIXED_SALARY' && e.certainty === '100% SURE';
+        if (uiState.filter === 'patanahi') return e.certainty === 'PATA NAHI';
         if (uiState.filter === 'matched') return e.status === 'MATCHED' && !e.ambiguousDates.length;
         return true;
       });
@@ -2657,6 +2670,8 @@
         if (srch && [d.code, d.name, d.dateLabel, d.mamMachine, d.erpMachine, d.whatMissed, d.lotNo, d.shiftNote, d.otherCardNote].join(' ').toLowerCase().indexOf(srch) < 0) return false;
         if (uiState.filter === 'hazri') return d.type === 'Hazri';
         if (uiState.filter === 'maal') return d.type === 'Maal (kg)';
+        if (uiState.filter === 'surefarak') return d.certainty === '100% SURE';
+        if (uiState.filter === 'patanahi') return d.certainty === 'PATA NAHI';
         return true;
       });
       if (!diffs.length) {
