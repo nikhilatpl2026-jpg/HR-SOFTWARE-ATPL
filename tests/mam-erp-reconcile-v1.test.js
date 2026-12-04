@@ -990,3 +990,118 @@ test('V3.7 Screenshot 25045 Arjun Singh regression: MAM Card 1 worker shifted to
   const trulyMissing = res.employees.find((e) => e.code === '99999');
   assert.equal(trulyMissing.status, 'ONLY_MAM');
 });
+
+test('V3.8 All-Sheets Maal Cross-Card Check: 26638 Mamota & 26656 Ekadashi 142 kg C3R1.80 on MAM Card 7 settles ERP Card 03 cleanly without false diff', () => {
+  const mamBuf = buildXlsxBuffer([
+    {
+      name: 'mam card 03',
+      rows: [
+        ['Code', 'Card No. 3', 'Loctation', '26', '27', '28', '29', '30', 'Days', 'Salry', 'Total'],
+        [26535, 'Sushila', 'C3R1.80', '', '', 516, '', '', 516, 1.8, 929]
+      ]
+    },
+    {
+      name: 'mam card 7',
+      rows: [
+        ['Code', 'Card No. 7', 'Loctation', '26', '27', '28', '29', '30', 'Days', 'Salry', 'Total'],
+        [26638, 'Mamta barman', 'C7R1.80', '', 85, 116, 305, 263, 769, 1.8, 1384],
+        [26638, 'Mamta barman', 'C1R2.60', '', '', 139, '', '', 139, 2.6, 361],
+        [26638, 'Mamta barman', 'C3R1.80', '', '', 142, '', '', 142, 1.8, 256],
+        [26656, 'Ekadashi', 'C7R1.80', '', 85, 130, 288, 264, 767, 1.8, 1381],
+        [26656, 'Ekadashi', 'C1R2.60', '', '', 146, '', '', 146, 2.6, 380],
+        [26656, 'Ekadashi', 'C3R1.80', '', '', 142, '', '', 142, 1.8, 256]
+      ]
+    }
+  ]);
+
+  const erpBuf = buildXlsxBuffer([
+    {
+      name: 'erp card 03',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D26', 'D27', 'D28', 'D29', 'D30', 'Rate', 'Total Weight', 'Salary'],
+        [26535, 'Sushila', 'C3R1.8', 'Reeling', '', '', '705 (Lot: 3341)', '', '', '₹1.8 / kg', 705, 1269],
+        [26638, 'MAMOTA BARMAN', 'C3R1.8', 'Reeling', '', '', '142 (Lot: 3335)', '', '', '₹1.8 / kg', 142, 256],
+        [26656, 'EKADASHI MODAK', 'C3R1.8', 'Reeling', '', '', '142 (Lot: 3335)', '', '', '₹1.8 / kg', 142, 256]
+      ]
+    },
+    {
+      name: 'erp card 07',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D26', 'D27', 'D28', 'D29', 'D30', 'Rate', 'Total Weight', 'Salary'],
+        [26638, 'MAMOTA BARMAN', 'C7R1.8', 'Reeling', '', '85 (Lot: 3301)', '116 (Lot: 3302)', '305 (Lot: 3303)', '263 (Lot: 3304)', '₹1.8 / kg', 769, 1384],
+        [26656, 'EKADASHI MODAK', 'C7R1.8', 'Reeling', '', '85 (Lot: 3301)', '130 (Lot: 3302)', '288 (Lot: 3303)', '264 (Lot: 3304)', '₹1.8 / kg', 767, 1381]
+      ]
+    },
+    {
+      name: 'erp card 01',
+      rows: [
+        ['Employee Code', 'Employee', 'Machine Code', 'Machine Name', 'D26', 'D27', 'D28', 'D29', 'D30', 'Rate', 'Total Weight', 'Salary'],
+        [26638, 'MAMOTA BARMAN', 'C1R2.6', 'Reeling', '', '', '139 (Lot: 3311)', '', '', '₹2.6 / kg', 139, 361],
+        [26656, 'EKADASHI MODAK', 'C1R2.6', 'Reeling', '', '', '146 (Lot: 3311)', '', '', '₹2.6 / kg', 146, 380]
+      ]
+    }
+  ]);
+
+  const mamUnits = rec.extractWorkbookUnits(XLSX.read(mamBuf, { type: 'buffer' }), 'MAM', 'Master.xlsx', XLSX, 0);
+  const erpUnits = rec.extractWorkbookUnits(XLSX.read(erpBuf, { type: 'buffer' }), 'ERP', 'Master.xlsx', XLSX, 0);
+  const mamC3 = mamUnits.find((u) => u.sheetName === 'mam card 03');
+  const erpC3 = erpUnits.find((u) => u.sheetName === 'erp card 03');
+
+  // Compare Card 3 ONLY (mam card 03 vs erp card 03) with full Master workbook in mamAllUnits/erpAllUnits
+  const c3 = rec.reconcileUnitLists(mamUnits, erpUnits, {
+    mamUnitIds: [mamC3.id],
+    erpUnitIds: [erpC3.id],
+    mamAllUnits: mamUnits,
+    erpAllUnits: erpUnits
+  });
+
+  // 26638 Mamota & 26656 Ekadashi found 142 kg on MAM Card 7 (C3R1.80) -> ZERO false Maal Farak, status MATCHED (OK)!
+  const mamota = c3.employees.find((e) => e.code === '26638');
+  assert.equal(mamota.status, 'MATCHED');
+  assert.equal(mamota.maalDiff, 0);
+  assert.equal(mamota.maalDiffDates.length, 0);
+  assert.equal(mamota.crossCardMamMaal, 142);
+  assert.ok(mamota.smartVerdict.includes('mam card 7'));
+
+  const ekadashi = c3.employees.find((e) => e.code === '26656');
+  assert.equal(ekadashi.status, 'MATCHED');
+  assert.equal(ekadashi.maalDiff, 0);
+  assert.equal(ekadashi.maalDiffDates.length, 0);
+  assert.equal(ekadashi.crossCardMamMaal, 142);
+
+  // 26535 Sushila has genuine 189 kg diff on Card 3 (no other card covers it) -> STILL flagged accurately!
+  const sushila = c3.employees.find((e) => e.code === '26535');
+  assert.equal(sushila.status, 'MAAL_MISMATCH');
+  assert.equal(sushila.maalDiff, 189);
+
+  // True missing case: if MAM Card 7 does NOT have the C3R1.80 142 kg row, ERP Card 03's 142 kg IS still caught with Lot 3335!
+  const mamMissingBuf = buildXlsxBuffer([
+    {
+      name: 'mam card 03',
+      rows: [
+        ['Code', 'Card No. 3', 'Loctation', '26', '27', '28', '29', '30', 'Days', 'Salry', 'Total'],
+        [26535, 'Sushila', 'C3R1.80', '', '', 516, '', '', 516, 1.8, 929]
+      ]
+    },
+    {
+      name: 'mam card 7',
+      rows: [
+        ['Code', 'Card No. 7', 'Loctation', '26', '27', '28', '29', '30', 'Days', 'Salry', 'Total'],
+        [26638, 'Mamta barman', 'C7R1.80', '', 85, 116, 305, 263, 769, 1.8, 1384],
+        [26638, 'Mamta barman', 'C1R2.60', '', '', 139, '', '', 139, 2.6, 361]
+      ]
+    }
+  ]);
+  const mamMissUnits = rec.extractWorkbookUnits(XLSX.read(mamMissingBuf, { type: 'buffer' }), 'MAM', 'Master.xlsx', XLSX, 0);
+  const c3Miss = rec.reconcileUnitLists(mamMissUnits, erpUnits, {
+    mamUnitIds: [mamMissUnits.find((u) => u.sheetName === 'mam card 03').id],
+    erpUnitIds: [erpC3.id],
+    mamAllUnits: mamMissUnits,
+    erpAllUnits: erpUnits
+  });
+  const mamotaMiss = c3Miss.employees.find((e) => e.code === '26638');
+  assert.equal(mamotaMiss.maalDiff, 142);
+  assert.equal(mamotaMiss.maalDiffDates.length, 1);
+  assert.equal(mamotaMiss.maalDiffDates[0].lotNo, '3335');
+  assert.equal(mamotaMiss.maalDiffDates[0].certainty, '100% SURE');
+});

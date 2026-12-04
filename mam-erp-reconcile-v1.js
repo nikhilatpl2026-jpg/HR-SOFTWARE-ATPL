@@ -1484,6 +1484,9 @@
       var crossCardMamHazri = 0;
       var crossCardErpHazri = 0;
       var crossCardHazriNotes = [];
+      var crossCardMamMaal = 0;
+      var crossCardErpMaal = 0;
+      var crossCardMaalNotes = [];
 
       for (var di = 0; di < allDays.length; di++) {
         var day = allDays[di];
@@ -1603,78 +1606,165 @@
           }
         }
 
-        if (mH > 0 || eH > 0 || mM > 0 || eM > 0 || hasErrM || hasErrE || dayCrossNote) {
+        // 2. Date-wise Maal (kg) check (with All-Sheets Cross-Card Maal Verification!)
+        var mDelta = round4(eM - mM);
+        var dayCrossMaalNote = '';
+        if (Math.abs(mDelta) > 0.05) {
+          var mOtherM = (mOther && mOther.dayMaal[day]) ? mOther.dayMaal[day] : 0;
+          var eOtherM = (eOther && eOther.dayMaal[day]) ? eOther.dayMaal[day] : 0;
+          var mOtherDayEnt = (mOther && mOther.dayMaalEntries[day]) ? mOther.dayMaalEntries[day] : [];
+          var eOtherDayEnt = (eOther && eOther.dayMaalEntries[day]) ? eOther.dayMaalEntries[day] : [];
+          var coveredCrossMaal = 0;
+          var effMM = mM;
+          var effEM = eM;
+          var crossMaalProofText = '';
+
+          if (!isFixedSalaryOnly) {
+            if (eM > mM && mOtherM > 0) {
+              var balMamCov = round4(Math.max(0, Math.min(eM - mM, mOtherM - eOtherM)));
+              var selErpTagSet = {};
+              eMEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct) selErpTagSet[ct] = true;
+              });
+              if (!Object.keys(selErpTagSet).length && eEmp) {
+                Object.keys(eEmp.cardTags || {}).forEach(function (ct) { selErpTagSet[ct] = true; });
+              }
+              var tagMatchMam = 0;
+              var tagMatchErpOther = 0;
+              mOtherDayEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct && selErpTagSet[ct]) tagMatchMam = round4(tagMatchMam + en.weight);
+              });
+              eOtherDayEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct && selErpTagSet[ct]) tagMatchErpOther = round4(tagMatchErpOther + en.weight);
+              });
+              var tagCovMam = round4(Math.max(0, Math.min(eM - mM, tagMatchMam - tagMatchErpOther)));
+              coveredCrossMaal = round4(Math.min(eM - mM, Math.max(balMamCov, tagCovMam)));
+              if (coveredCrossMaal > 0.05) {
+                effMM = round4(mM + coveredCrossMaal);
+                crossCardMamMaal = round4(crossCardMamMaal + coveredCrossMaal);
+                var usedEnts = mOtherDayEnt.filter(function (en) {
+                  var ct = extractCardTagFromLoc(en.loc);
+                  return tagCovMam > 0.05 ? (ct && selErpTagSet[ct]) : true;
+                });
+                crossMaalProofText = formatMaalSourceProof(usedEnts.length ? usedEnts : mOtherDayEnt);
+                dayCrossMaalNote = '+ ' + fmtNum(coveredCrossMaal) + ' kg dusre MAM card [' + crossMaalProofText + '] me mil gaya';
+                crossCardMaalNotes.push('D' + day + ': ' + fmtNum(coveredCrossMaal) + ' kg MAM [' + crossMaalProofText + '] par mila');
+              }
+            } else if (mM > eM && eOtherM > 0) {
+              var balErpCov = round4(Math.max(0, Math.min(mM - eM, eOtherM - mOtherM)));
+              var selMamTagSet = {};
+              mMEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct) selMamTagSet[ct] = true;
+              });
+              if (!Object.keys(selMamTagSet).length && mEmp) {
+                Object.keys(mEmp.cardTags || {}).forEach(function (ct) { selMamTagSet[ct] = true; });
+              }
+              var tagMatchErp = 0;
+              var tagMatchMamOther = 0;
+              eOtherDayEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct && selMamTagSet[ct]) tagMatchErp = round4(tagMatchErp + en.weight);
+              });
+              mOtherDayEnt.forEach(function (en) {
+                var ct = extractCardTagFromLoc(en.loc);
+                if (ct && selMamTagSet[ct]) tagMatchMamOther = round4(tagMatchMamOther + en.weight);
+              });
+              var tagCovErp = round4(Math.max(0, Math.min(mM - eM, tagMatchErp - tagMatchMamOther)));
+              coveredCrossMaal = round4(Math.min(mM - eM, Math.max(balErpCov, tagCovErp)));
+              if (coveredCrossMaal > 0.05) {
+                effEM = round4(eM + coveredCrossMaal);
+                crossCardErpMaal = round4(crossCardErpMaal + coveredCrossMaal);
+                var usedErpEnts = eOtherDayEnt.filter(function (en) {
+                  var ct = extractCardTagFromLoc(en.loc);
+                  return tagCovErp > 0.05 ? (ct && selMamTagSet[ct]) : true;
+                });
+                crossMaalProofText = formatMaalSourceProof(usedErpEnts.length ? usedErpEnts : eOtherDayEnt);
+                dayCrossMaalNote = '+ ' + fmtNum(coveredCrossMaal) + ' kg dusre ERP card [' + crossMaalProofText + '] me mil gaya';
+                crossCardMaalNotes.push('D' + day + ': ' + fmtNum(coveredCrossMaal) + ' kg ERP [' + crossMaalProofText + '] par mila');
+              }
+            }
+          }
+
+          var remMDelta = round4(effEM - effMM);
+          if (Math.abs(remMDelta) > 0.05) {
+            var mWhat = '';
+            var mOtherNote = '';
+            var lotInfo;
+            if (effEM > effMM) {
+              mWhat = 'MAM me ' + fmtNum(effEM - effMM) + ' kg maal chhoot gaya (ERP me hai)';
+              lotInfo = resolveMissingErpLot(eMEnt, effMM, effEM, mMEnt);
+              if (coveredCrossMaal > 0.05) {
+                mOtherNote = 'All-Sheets Check: ' + fmtNum(coveredCrossMaal) + ' kg dusre MAM card (' + crossMaalProofText + ') me mil gaya, baki ' + fmtNum(effEM - effMM) + ' kg genuinely chhoota hai';
+              } else if (mOtherM > 0) {
+                mOtherNote = 'Unselected MAM ' + Object.keys(mOther.sheets).join(', ') + ' me D' + day + ' par ' + fmtNum(mOtherM) + ' kg mila (Card Shift!)';
+              }
+            } else {
+              mWhat = 'ERP me ' + fmtNum(effMM - effEM) + ' kg maal chhoot gaya (MAM me hai)';
+              lotInfo = resolveMissingMamLot(mMEnt, effEM, effMM);
+              if (coveredCrossMaal > 0.05) {
+                mOtherNote = 'All-Sheets Check: ' + fmtNum(coveredCrossMaal) + ' kg dusre ERP card (' + crossMaalProofText + ') me mil gaya, baki ' + fmtNum(effMM - effEM) + ' kg genuinely chhoota hai';
+              } else if (eOtherM > 0) {
+                mOtherNote = 'Unselected ERP ' + Object.keys(eOther.sheets).join(', ') + ' (' + formatMaalSourceProof(eOtherDayEnt) + ') me D' + day + ' par ' + fmtNum(eOtherM) + ' kg mila (Card Shift!)';
+              }
+            }
+            if (lotInfo.lotText) missedLotsMap[lotInfo.lotText] = true;
+            var erpMaalBlankOnDay = (effMM > effEM) && eM <= 0.005 && (!eMEnt || eMEnt.length === 0) && coveredCrossMaal <= 0.05;
+            var mCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE)
+              ? 'PATA NAHI'
+              : (erpMaalBlankOnDay ? '100% SURE' : (lotInfo.lotText === 'pata nahi' ? 'PATA NAHI' : '100% SURE'));
+            var mMamProof = formatMaalSourceProof(mMEnt);
+            var mErpProof = formatMaalSourceProof(eMEnt);
+            var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList, mOther ? mOther.dayMaalEntries[day] : null, mamOtherMachinesList);
+            var mErpMac = collectDayMachineInfo(eMEnt, erpMachinesList, eOther ? eOther.dayMaalEntries[day] : null, erpOtherMachinesList);
+            var mMacChanged = Boolean(mMamMac.hasDayMachine && mErpMac.hasDayMachine && normHeader(mMamMac.activeText) !== normHeader(mErpMac.activeText));
+            var mRow = {
+              code: code,
+              name: displayName,
+              type: 'Maal (kg)',
+              dateNum: day,
+              dateLabel: 'Date ' + day,
+              mamVal: effMM,
+              erpVal: effEM,
+              diff: round2(remMDelta),
+              mamDisplay: fmtNum(mM) + (effMM > mM ? ' (+' + fmtNum(effMM - mM) + ' other)' : '') + ' kg',
+              erpDisplay: fmtNum(eM) + (effEM > eM ? ' (+' + fmtNum(effEM - eM) + ' other)' : '') + ' kg',
+              diffDisplay: fmtSignedNum(remMDelta, 'kg'),
+              mamMachine: mMamMac.activeText,
+              erpMachine: mErpMac.activeText,
+              machineChanged: mMacChanged,
+              whatMissed: mWhat,
+              lotNo: lotInfo.lotText,
+              lotNote: (mOtherNote ? mOtherNote + ' | ' : '') + lotInfo.note + ' | MAM [' + mMamProof + '] vs ERP [' + mErpProof + ']',
+              mamProof: mMamProof,
+              erpProof: mErpProof,
+              otherCardNote: mOtherNote,
+              shiftNote: '',
+              certainty: mCertainty
+            };
+            maalDiffDates.push(mRow);
+            dateDiffs.push(mRow);
+          }
+        }
+
+        if (mH > 0 || eH > 0 || mM > 0 || eM > 0 || hasErrM || hasErrE || dayCrossNote || dayCrossMaalNote) {
           timeline.push({
             day: day,
             mH: mH,
             eH: eH,
             mM: mM,
             eM: eM,
-            crossNote: dayCrossNote,
+            crossNote: [dayCrossNote, dayCrossMaalNote].filter(Boolean).join(' | '),
             mamMachine: dayMamMac.activeText,
             erpMachine: dayErpMac.activeText,
             mamHazriDetail: formatHazriSourceProof(mHSrc) + (dayCrossNote ? ' | ' + dayCrossNote : ''),
             erpHazriDetail: formatHazriSourceProof(eHSrc) + (dayCrossNote ? ' | ' + dayCrossNote : ''),
-            mamMaalDetail: formatMaalSourceProof(mMEnt),
-            erpMaalDetail: formatMaalSourceProof(eMEnt)
+            mamMaalDetail: formatMaalSourceProof(mMEnt) + (dayCrossMaalNote ? ' | ' + dayCrossMaalNote : ''),
+            erpMaalDetail: formatMaalSourceProof(eMEnt) + (dayCrossMaalNote ? ' | ' + dayCrossMaalNote : '')
           });
-        }
-
-        // 2. Date-wise Maal (kg) check
-        var mDelta = round4(eM - mM);
-        if (Math.abs(mDelta) > 0.05) {
-          var mWhat = '';
-          var mOtherNote = '';
-          var lotInfo;
-          if (eM > mM) {
-            mWhat = 'MAM me ' + fmtNum(eM - mM) + ' kg maal chhoot gaya (ERP me hai)';
-            lotInfo = resolveMissingErpLot(eMEnt, mM, eM, mMEnt);
-            if (mOther && mOther.dayMaal[day] > 0) {
-              mOtherNote = 'Unselected MAM ' + Object.keys(mOther.sheets).join(', ') + ' me D' + day + ' par ' + fmtNum(mOther.dayMaal[day]) + ' kg mila (Card Shift!)';
-            }
-          } else {
-            mWhat = 'ERP me ' + fmtNum(mM - eM) + ' kg maal chhoot gaya (MAM me hai)';
-            lotInfo = resolveMissingMamLot(mMEnt, eM, mM);
-            if (eOther && eOther.dayMaal[day] > 0) {
-              mOtherNote = 'Unselected ERP ' + Object.keys(eOther.sheets).join(', ') + ' (' + formatMaalSourceProof(eOther.dayMaalEntries[day]) + ') me D' + day + ' par ' + fmtNum(eOther.dayMaal[day]) + ' kg mila (Card Shift!)';
-            }
-          }
-          if (lotInfo.lotText) missedLotsMap[lotInfo.lotText] = true;
-          var erpMaalBlankOnDay = (mM > eM) && eM <= 0.005 && (!eMEnt || eMEnt.length === 0);
-          var mCertainty = (hasErrM || hasErrE || hasUnkM || hasUnkE)
-            ? 'PATA NAHI'
-            : (erpMaalBlankOnDay ? '100% SURE' : (lotInfo.lotText === 'pata nahi' ? 'PATA NAHI' : '100% SURE'));
-          var mMamProof = formatMaalSourceProof(mMEnt);
-          var mErpProof = formatMaalSourceProof(eMEnt);
-          var mMamMac = collectDayMachineInfo(mMEnt, mamMachinesList, mOther ? mOther.dayMaalEntries[day] : null, mamOtherMachinesList);
-          var mErpMac = collectDayMachineInfo(eMEnt, erpMachinesList, eOther ? eOther.dayMaalEntries[day] : null, erpOtherMachinesList);
-          var mMacChanged = Boolean(mMamMac.hasDayMachine && mErpMac.hasDayMachine && normHeader(mMamMac.activeText) !== normHeader(mErpMac.activeText));
-          var mRow = {
-            code: code,
-            name: displayName,
-            type: 'Maal (kg)',
-            dateNum: day,
-            dateLabel: 'Date ' + day,
-            mamVal: mM,
-            erpVal: eM,
-            diff: round2(mDelta),
-            mamDisplay: fmtNum(mM) + ' kg',
-            erpDisplay: fmtNum(eM) + ' kg',
-            diffDisplay: fmtSignedNum(mDelta, 'kg'),
-            mamMachine: mMamMac.activeText,
-            erpMachine: mErpMac.activeText,
-            machineChanged: mMacChanged,
-            whatMissed: mWhat,
-            lotNo: lotInfo.lotText,
-            lotNote: (mOtherNote ? mOtherNote + ' | ' : '') + lotInfo.note + ' | MAM [' + mMamProof + '] vs ERP [' + mErpProof + ']',
-            mamProof: mMamProof,
-            erpProof: mErpProof,
-            otherCardNote: mOtherNote,
-            shiftNote: '',
-            certainty: mCertainty
-          };
-          maalDiffDates.push(mRow);
-          dateDiffs.push(mRow);
         }
       }
 
@@ -1691,20 +1781,40 @@
 
       var hasHazriMismatch = hazriDiffDates.length > 0;
       var hasMaalMismatch = maalDiffDates.length > 0;
+      var rawMamHazri = mamHazri;
+      var rawErpHazri = erpHazri;
+      if (crossCardMamHazri > 0.005 || crossCardErpHazri > 0.005) {
+        mamHazri = round2(rawMamHazri + crossCardMamHazri);
+        erpHazri = round2(rawErpHazri + crossCardErpHazri);
+        hazriDiff = round2(erpHazri - mamHazri);
+      }
+
+      var rawMamMaal = mamMaal;
+      var rawErpMaal = erpMaal;
+      if (crossCardMamMaal > 0.05 || crossCardErpMaal > 0.05) {
+        mamMaal = round2(rawMamMaal + crossCardMamMaal);
+        erpMaal = round2(rawErpMaal + crossCardErpMaal);
+        maalDiff = round2(erpMaal - mamMaal);
+      }
+
+      var anyCrossSettledErp = crossCardErpHazri > 0.005 || crossCardErpMaal > 0.05;
+      var anyCrossSettledMam = crossCardMamHazri > 0.005 || crossCardMamMaal > 0.05;
       var status = 'MATCHED';
       if (isFixedSalaryOnly) status = 'FIXED_SALARY';
       else if (mEmp && !eEmp) {
-        if (crossCardErpHazri > 0.005) {
-          if (!hasHazriMismatch && !hasMaalMismatch && (!eOther || eOther.maalTotal <= 0.005)) status = 'MATCHED';
+        if (anyCrossSettledErp) {
+          if (!hasHazriMismatch && !hasMaalMismatch && Math.abs(hazriDiff) <= 0.005 && Math.abs(maalDiff) <= 0.05) status = 'MATCHED';
           else if (hasHazriMismatch && hasMaalMismatch) status = 'BOTH_MISMATCH';
           else if (hasHazriMismatch) status = 'HAZRI_MISMATCH';
+          else if (hasMaalMismatch) status = 'MAAL_MISMATCH';
           else status = 'ONLY_MAM';
         } else status = 'ONLY_MAM';
       } else if (!mEmp && eEmp) {
-        if (crossCardMamHazri > 0.005) {
-          if (!hasHazriMismatch && !hasMaalMismatch && (!mOther || mOther.maalTotal <= 0.005)) status = 'MATCHED';
+        if (anyCrossSettledMam) {
+          if (!hasHazriMismatch && !hasMaalMismatch && Math.abs(hazriDiff) <= 0.005 && Math.abs(maalDiff) <= 0.05) status = 'MATCHED';
           else if (hasHazriMismatch && hasMaalMismatch) status = 'BOTH_MISMATCH';
           else if (hasHazriMismatch) status = 'HAZRI_MISMATCH';
+          else if (hasMaalMismatch) status = 'MAAL_MISMATCH';
           else status = 'ONLY_ERP';
         } else status = 'ONLY_ERP';
       }
@@ -1722,18 +1832,11 @@
         certainty = 'PATA NAHI';
       }
 
-      var rawMamHazri = mamHazri;
-      var rawErpHazri = erpHazri;
-      if (crossCardMamHazri > 0.005 || crossCardErpHazri > 0.005) {
-        mamHazri = round2(rawMamHazri + crossCardMamHazri);
-        erpHazri = round2(rawErpHazri + crossCardErpHazri);
-        hazriDiff = round2(erpHazri - mamHazri);
-      }
-
+      var allCrossNotes = crossCardHazriNotes.concat(crossCardMaalNotes);
       var smartVerdict = '';
       if (status === 'MATCHED') {
         smartVerdict = 'OK (MAM = ERP) — Hazri (' + fmtNum(mamHazri) + ') aur Maal (' + fmtNum(mamMaal) + ' kg) dono 100% barabar hai.' +
-          (crossCardHazriNotes.length ? ' 🔄 All-Sheets Verified: ' + crossCardHazriNotes.join('; ') : '');
+          (allCrossNotes.length ? ' 🔄 All-Sheets Verified: ' + allCrossNotes.join('; ') : '');
       } else if (status === 'FIXED_SALARY') {
         smartVerdict = 'Fixed Monthly Salary (₹' + fmtNum(mEmp.fixedSalaryTotal) + ') — daily hazri sheet me nahi lagti.';
       } else if (status === 'ONLY_MAM') {
@@ -1758,7 +1861,7 @@
             vParts.push('Maal: MAM ' + fmtNum(mamMaal) + ' kg vs ERP ' + fmtNum(erpMaal) + ' kg');
           }
         }
-        if (crossCardHazriNotes.length) vParts.push('🔄 All-Sheets Verified: ' + crossCardHazriNotes.join('; '));
+        if (allCrossNotes.length) vParts.push('🔄 All-Sheets Verified: ' + allCrossNotes.join('; '));
         if (otherCardHints.length) vParts.push('🔄 ' + otherCardHints.join(' ; '));
         smartVerdict = vParts.join(' | ');
       }
@@ -1768,8 +1871,8 @@
         name: displayName,
         erpName: erpNameList[0] || '',
         nameMismatch: nameMismatch,
-        mamSheets: mEmp ? Object.keys(mEmp.sheets) : (crossCardMamHazri > 0.005 && mOther ? Object.keys(mOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
-        erpSheets: eEmp ? Object.keys(eEmp.sheets) : (crossCardErpHazri > 0.005 && eOther ? Object.keys(eOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
+        mamSheets: mEmp ? Object.keys(mEmp.sheets) : (anyCrossSettledMam && mOther ? Object.keys(mOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
+        erpSheets: eEmp ? Object.keys(eEmp.sheets) : (anyCrossSettledErp && eOther ? Object.keys(eOther.sheets).map(function (sn) { return sn + ' (Other Card)'; }) : []),
         mamCardTags: mEmp ? Object.keys(mEmp.cardTags) : [],
         erpCardTags: eEmp ? Object.keys(eEmp.cardTags) : [],
         mamLocs: mEmp ? Object.keys(mEmp.locs) : [],
@@ -1786,6 +1889,11 @@
         hazriDiff: hazriDiff,
         mamMaal: mamMaal,
         erpMaal: erpMaal,
+        rawMamMaal: rawMamMaal,
+        rawErpMaal: rawErpMaal,
+        crossCardMamMaal: round2(crossCardMamMaal),
+        crossCardErpMaal: round2(crossCardErpMaal),
+        crossCardMaalNotes: crossCardMaalNotes,
         maalDiff: maalDiff,
         isFixedSalaryOnly: isFixedSalaryOnly,
         fixedSalaryTotal: mEmp ? mEmp.fixedSalaryTotal : 0,
@@ -2712,7 +2820,8 @@
             '<div><button class="mep-detbtn" data-emp="' + esc(e.code) + '">' + (uiState.expandedCode === e.code ? '▲ Hide D1–D31' : '🔍 D1–D31 Detail') + '</button></div></td>' +
           '<td><b>' + fmtNum(e.mamHazri) + '</b> vs <b>' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.hazriDiff, 'hazri')) + '</div>' +
           ((e.crossCardErpHazri > 0 || e.crossCardMamHazri > 0) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 +' + fmtNum(Math.max(e.crossCardErpHazri, e.crossCardMamHazri)) + ' other card</div>' : '') + '</td>' +
-          '<td><b>' + fmtNum(e.mamMaal) + ' kg</b> vs <b>' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.maalDiff, 'kg')) + '</div></td>' +
+          '<td><b>' + fmtNum(e.mamMaal) + ' kg</b> vs <b>' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#64748b">Farak: ' + esc(fmtSignedNum(e.maalDiff, 'kg')) + '</div>' +
+          ((e.crossCardErpMaal > 0.05 || e.crossCardMamMaal > 0.05) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 +' + fmtNum(Math.max(e.crossCardErpMaal, e.crossCardMamMaal)) + ' kg other card</div>' : '') + '</td>' +
           '<td><div style="font-weight:800;margin-bottom:4px">' + esc(e.smartVerdict) + '</div>' + hBlock + mBlock + '</td>' +
           '<td>' + statusBadge(e.status) + '</td></tr>';
 
@@ -2755,7 +2864,8 @@
           '<td><div style="font-size:11px"><b>MAM:</b> <span class="mep-lot">' + esc(mamMacOk) + '</span></div><div style="font-size:11px;margin-top:3px"><b>ERP:</b> <span class="mep-lot">' + esc(erpMacOk) + '</span></div></td>' +
           '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamHazri) + ' = ERP ' + fmtNum(e.erpHazri) + '</b><div style="font-size:10px;color:#15803d;font-weight:700">Attendance SAME ✅</div>' +
           ((e.crossCardHazriNotes && e.crossCardHazriNotes.length) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 ' + esc(e.crossCardHazriNotes.join('; ')) + '</div>' : '') + '</td>' +
-          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamMaal) + ' kg = ERP ' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#15803d;font-weight:700">Maal SAME ✅</div></td>' +
+          '<td><b style="color:#15803d">MAM ' + fmtNum(e.mamMaal) + ' kg = ERP ' + fmtNum(e.erpMaal) + ' kg</b><div style="font-size:10px;color:#15803d;font-weight:700">Maal SAME ✅</div>' +
+          ((e.crossCardMaalNotes && e.crossCardMaalNotes.length) ? '<div style="font-size:10px;color:#1d4ed8;font-weight:700">🔄 ' + esc(e.crossCardMaalNotes.join('; ')) + '</div>' : '') + '</td>' +
           '<td><span class="mep-pill ok">✅ OK (MAM = ERP)</span></td>' +
         '</tr>';
         if (uiState.expandedCode === e.code) {
