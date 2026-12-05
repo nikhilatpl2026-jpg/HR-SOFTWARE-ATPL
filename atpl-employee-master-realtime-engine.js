@@ -1127,7 +1127,8 @@
         var eid = normalizeId(e && (e.emp_id || e.id || e.code));
         return !delSet.has(eid) && !delSet.has(normalizeKey(eid));
       });
-      applyDataAndRefreshIfChanged(afterBulk, afterBulk.length === 0);
+      var bulkCleared = afterBulk.length === 0 && (root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true' || !!readPendingOps().__CLEAR_ALL__);
+      applyDataAndRefreshIfChanged(afterBulk, bulkCleared);
       return;
     }
 
@@ -1136,7 +1137,8 @@
       var newRecords = Array.isArray(evt.records) ? evt.records : [];
       var activeTombs = getLocalTombstones();
       var mergedReplace = mergeEmployeeLists(root.EM.data, newRecords, activeTombs, true);
-      applyDataAndRefreshIfChanged(mergedReplace, mergedReplace.length === 0);
+      var replaceCleared = mergedReplace.length === 0 && (root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true' || !!readPendingOps().__CLEAR_ALL__);
+      applyDataAndRefreshIfChanged(mergedReplace, replaceCleared);
       return;
     }
 
@@ -1257,20 +1259,40 @@
 
     try {
       var url = 'https://api.github.com/repos/' + GH_REPO + '/contents/data/employee_master.json';
-      if (!cachedGhSha.master || attempt > 0) {
-        var headInfo = await fetchGitHubFile('employee_master.json');
+      var tombsNow = getLocalTombstones();
+      var opsNow = readPendingOps();
+      var isExplicitClearAll = !!(
+        (opsNow && opsNow.__CLEAR_ALL__ && opsNow.__CLEAR_ALL__.ts) ||
+        tombsNow.__ALL_CLEARED__ ||
+        (root.localStorage && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true')
+      );
+      var curLocalCount = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data.length : 0;
+      var headInfo = null;
+      if (!cachedGhSha.master || attempt > 0 || (!isExplicitClearAll && curLocalCount < 50)) {
+        headInfo = await fetchGitHubFile('employee_master.json');
         if (headInfo && headInfo.sha) {
           cachedGhSha.master = headInfo.sha;
         }
-        // On retry (409 conflict), merge remote changes so neither browser loses edits
-        if (attempt > 0 && headInfo && Array.isArray(headInfo.data)) {
-          var tombs = getLocalTombstones();
-          var mergedOnRetry = mergeEmployeeLists(root.EM ? root.EM.data : [], headInfo.data, tombs, true);
-          applyDataAndRefreshIfChanged(mergedOnRetry, mergedOnRetry.length === 0);
+        // Merge remote changes on retry OR whenever local list is small/partial (< 50) so 1-row/empty state never wipes full master
+        if (headInfo && Array.isArray(headInfo.data) && (attempt > 0 || (!isExplicitClearAll && headInfo.data.length > curLocalCount))) {
+          var mergedOnRetry = mergeEmployeeLists(root.EM ? root.EM.data : [], headInfo.data, tombsNow, true);
+          applyDataAndRefreshIfChanged(mergedOnRetry, mergedOnRetry.length === 0 && isExplicitClearAll);
         }
       }
 
       var listToSave = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data : [];
+      // Safety barrier: never push an accidental empty master when remote could not be verified or no tombstones/clear-all exist
+      if (!isExplicitClearAll && listToSave.length === 0) {
+        var hasDeleteTombstone = Object.keys(tombsNow || {}).some(function(k) { return k && k !== '__ALL_CLEARED__'; });
+        if (!headInfo || !Array.isArray(headInfo.data) || !hasDeleteTombstone) {
+          console.warn('[ATPL-RealTime] Blocked unsafe 0-record employee_master.json push.');
+          return false;
+        }
+      }
+      var finalCommitMsg = commitMessage || ('sync: update employee master (' + listToSave.length + ' records)');
+      if (/^sync: update employee master (d+ records)$/.test(finalCommitMsg)) {
+        finalCommitMsg = 'sync: update employee master (' + listToSave.length + ' records)';
+      }
       var empStr = JSON.stringify(listToSave);
       var b64 = utf8ToB64(empStr);
 
@@ -1278,7 +1300,7 @@
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          message: commitMessage || ('sync: update employee master (' + listToSave.length + ' records)'),
+          message: finalCommitMsg,
           content: b64,
           sha: cachedGhSha.master || undefined,
           branch: 'main'
@@ -1340,6 +1362,8 @@
         deduped[nid] = true;
       });
       var list = Object.keys(deduped);
+      var isClearedNow = (curList.length === 0 && ((tombMap && tombMap.__ALL_CLEARED__) || (root.localStorage && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true') || !!readPendingOps().__CLEAR_ALL__));
+      if (isClearedNow && list.indexOf('__ALL_CLEARED__') === -1) list.push('__ALL_CLEARED__');
       var b64 = utf8ToB64(JSON.stringify(list));
       var res = await ghFetch(url, {
         method: 'PUT',
@@ -1441,6 +1465,11 @@
 
   async function pushDriveVault(records, tombsMap) {
     var list = Array.isArray(records) ? records : [];
+    var isClearedNow = (root.localStorage && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true') || (tombsMap && tombsMap.__ALL_CLEARED__) || !!readPendingOps().__CLEAR_ALL__;
+    if (list.length === 0 && !isClearedNow) return false;
+    if (list.length > 0 && list.length < 50 && !isClearedNow && Array.isArray(root.EMP_MASTER_DATA) && root.EMP_MASTER_DATA.length >= 50) {
+      list = mergeEmployeeLists(root.EMP_MASTER_DATA, list, tombsMap || getLocalTombstones(), true);
+    }
     var nowIso = new Date().toISOString();
     var payload = {
       version: 2,
@@ -1489,6 +1518,9 @@
       pendingPushTombstones = false;
       pendingPushAgeRegistry = false;
       ghPushChain = ghPushChain.then(async function() {
+        if (isHydrating && hydratePromise) {
+          try { await hydratePromise; } catch (_) {}
+        }
         var listToSave = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data.slice() : [];
         var tombsMap = getLocalTombstones();
         var ageReg = readAgeProblemRegistry();
@@ -1499,7 +1531,8 @@
         if (shouldPushAge) {
           await pushGitHubAgeProblemRegistry(ageReg, 0);
         }
-        var driveOk = await pushDriveVault(listToSave, tombsMap);
+        var mergedDriveList = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data.slice() : listToSave;
+        var driveOk = await pushDriveVault(mergedDriveList, tombsMap);
         if (ghOk || driveOk) {
           markPendingOpsSynced(pushQueuedAt);
         }
@@ -1613,13 +1646,18 @@
         }
       } catch (_) {}
       var ghTombs = await fetchGitHubFile('tombstones_employees.json');
+      var ghHasAllCleared = !!(ghTombs && Array.isArray(ghTombs.data) && ghTombs.data.indexOf('__ALL_CLEARED__') !== -1);
       if (ghTombs && ghTombs.data) {
-        if (Array.isArray(ghTombs.data) && ghTombs.data.indexOf('__ALL_CLEARED__') !== -1 && (!remoteRows || !remoteRows.length)) {
+        if (ghHasAllCleared && (!remoteRows || !remoteRows.length)) {
           isCleared = true;
           remoteRows = [];
         } else {
           tombs = applyRemoteTombstones(ghTombs.data, remoteRows);
         }
+      }
+      // Heal stale local cleared flag if authoritative GitHub master actually has records and no __ALL_CLEARED__ tombstone exists
+      if (remoteRows && remoteRows.length > 0 && !ghHasAllCleared && !readPendingOps().__CLEAR_ALL__) {
+        isCleared = false;
       }
 
       // 3. Also check Google Drive Vault (redundancy if GitHub failed or Drive is newer)
@@ -1636,7 +1674,7 @@
         }
       }
 
-      // 4. Only if BOTH GitHub & Drive Vault had 0 records & local was empty, try static seed
+      // 4. Only if BOTH GitHub & Drive Vault had 0 records & local was empty, try static seed / inline seed
       if ((!remoteRows || !remoteRows.length) && !localRows.length && !isCleared) {
         try {
           var fallbackRes = await fetch('./data/employee_master.json?_t=' + Date.now(), { cache: 'no-store' });
@@ -1645,6 +1683,9 @@
             if (Array.isArray(list) && list.length > 0) remoteRows = list;
           }
         } catch (_) {}
+        if ((!remoteRows || !remoteRows.length) && Array.isArray(root.EMP_MASTER_DATA) && root.EMP_MASTER_DATA.length >= 50) {
+          remoteRows = root.EMP_MASTER_DATA.slice();
+        }
       }
 
       var pendingOps = prunePendingOps(readPendingOps());
@@ -1658,8 +1699,8 @@
         var hasUnsynced = Object.keys(pendingOps).some(function(k) { return pendingOps[k] && !pendingOps[k].synced; });
         if (hasUnsynced) {
           queueCloudSync(true);
-        } else if (finalRecords.length > 0 && (!vault || !vault.employees || vault.employees.length === 0)) {
-          // Backfill empty Drive Vault cleanly once
+        } else if (finalRecords.length > 0 && (!vault || !vault.employees || vault.employees.length === 0 || (finalRecords.length >= 50 && vault.employees.length < 50))) {
+          // Backfill empty or truncated Drive Vault cleanly once
           pushDriveVault(finalRecords, tombs).catch(function() {});
         }
       }
@@ -2019,8 +2060,9 @@
           }
           var remoteArr = (remoteFile && Array.isArray(remoteFile.data)) ? remoteFile.data : null;
           var tombs = getLocalTombstones();
+          var remoteAllCleared = !!(ghTombs && Array.isArray(ghTombs.data) && ghTombs.data.indexOf('__ALL_CLEARED__') !== -1);
           if (ghTombs && ghTombs.data) {
-            if (Array.isArray(ghTombs.data) && ghTombs.data.indexOf('__ALL_CLEARED__') !== -1 && (!remoteArr || !remoteArr.length)) {
+            if (remoteAllCleared && (!remoteArr || !remoteArr.length)) {
               applyDataAndRefreshIfChanged([], true);
               return;
             }
@@ -2029,7 +2071,7 @@
           if (remoteArr) {
             var currentList = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data : [];
             var merged = mergeEmployeeLists(currentList, remoteArr, tombs, true);
-            applyDataAndRefreshIfChanged(merged, merged.length === 0);
+            applyDataAndRefreshIfChanged(merged, merged.length === 0 && remoteAllCleared);
           }
         }
       } catch (e) {

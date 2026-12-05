@@ -713,6 +713,9 @@
           var vaultJson = b64ToUtf8(vaultRes.fileBase64);
           var vaultData = JSON.parse(vaultJson);
           if (vaultData && Array.isArray(vaultData.employees) && vaultData.employees.length > 0) {
+            if (vaultData.employees.length < 50 && currentEmpCount >= 50 && localStorage.getItem('ATPL_EMP_MASTER_CLEARED_V1') !== 'true') {
+              return;
+            }
             if (window.ATPLEmployeeMasterRealtimeEngine && typeof window.ATPLEmployeeMasterRealtimeEngine.reconcileExternalRecords === "function") {
               window.ATPLEmployeeMasterRealtimeEngine.reconcileExternalRecords(vaultData.employees, true, vaultData.tombstones);
             } else {
@@ -734,6 +737,23 @@
       list = (window.EM && Array.isArray(window.EM.data)) ? window.EM.data : [];
     }
     if (!list.length) return;
+    var isClearedNow = localStorage.getItem('ATPL_EMP_MASTER_CLEARED_V1') === 'true';
+    if (list.length < 50 && !isClearedNow) {
+      try {
+        var cachedFull = JSON.parse(localStorage.getItem('AroraTextilesEmployeeMasterV3') || '[]');
+        if (Array.isArray(cachedFull) && cachedFull.length >= 50) {
+          var mergedMap = {};
+          var mergedOrder = [];
+          cachedFull.forEach(function(r) { var id = extractEmpId(r).toLowerCase(); if (id) { if (!mergedMap[id]) mergedOrder.push(id); mergedMap[id] = r; } });
+          list.forEach(function(r) { var id = extractEmpId(r).toLowerCase(); if (id) { if (!mergedMap[id]) mergedOrder.push(id); mergedMap[id] = Object.assign({}, mergedMap[id] || {}, r); } });
+          list = mergedOrder.map(function(id) { return mergedMap[id]; });
+        } else {
+          return;
+        }
+      } catch (_) {
+        return;
+      }
+    }
     try {
       var nowIso = new Date().toISOString();
       var payload = {
@@ -956,6 +976,23 @@
           if (!id || id.toLowerCase().indexOf('__atpl_sys__') === 0) continue;
           var copy = Object.assign({}, r, { emp_id: id });
           cleaned.push(copy);
+        }
+
+        var isClearedNow = localStorage.getItem('ATPL_EMP_MASTER_CLEARED_V1') === 'true';
+        if (cleaned.length < 50 && !isClearedNow) {
+          try {
+            var cachedMaster = JSON.parse(localStorage.getItem('AroraTextilesEmployeeMasterV3') || '[]');
+            if (Array.isArray(cachedMaster) && cachedMaster.length >= 50) {
+              var mMap = {}, mOrder = [];
+              cachedMaster.forEach(function(r) { var id = extractEmpId(r); if (id && id.toLowerCase().indexOf('__atpl_sys__') !== 0) { var k = id.toLowerCase(); if (!mMap[k]) mOrder.push(k); mMap[k] = Object.assign({}, r, { emp_id: id }); } });
+              cleaned.forEach(function(r) { var k = extractEmpId(r).toLowerCase(); if (k) { if (!mMap[k]) mOrder.push(k); mMap[k] = Object.assign({}, mMap[k] || {}, r); } });
+              cleaned = mOrder.map(function(k) { return mMap[k]; });
+            } else if (cleaned.length === 0) {
+              window.__ATPL_IS_SAVING_EMP = false;
+              resolve({ ok: true, skippedEmpty: true });
+              return;
+            }
+          } catch (_) {}
         }
 
         // Attach system vault chunks (HR Docs, PF & ESIC Challan metadata)
