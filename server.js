@@ -172,6 +172,95 @@ let syncSalaryTombstones = readJsonFile('salary_tombstones.json', {});
 let syncHrDocs = readJsonFile('hr_docs.json', {});
 let syncHrTombstones = readJsonFile('hr_tombstones.json', {});
 let syncEmployeeMaster = readJsonFile('employee_master.json', []);
+let syncAgeProblemRegistry = readJsonFile('age_problem_registry.json', {});
+if (!syncAgeProblemRegistry || typeof syncAgeProblemRegistry !== 'object' || Array.isArray(syncAgeProblemRegistry)) {
+  syncAgeProblemRegistry = {};
+}
+
+function normalizeAgeStatusValue(v) {
+  const s = String(v == null ? '' : v).toUpperCase().trim().replace(/[\s\-]+/g, '_');
+  if (s === 'AGE_PROBLEM' || s === 'AGEPROBLEM' || s === 'AGE_ISSUE' || s === 'AGE') {
+    return 'AGE_PROBLEM';
+  }
+  return 'REGULAR';
+}
+
+function normalizeAgeRegistryKey(empId) {
+  const s = String(empId == null ? '' : empId).toUpperCase().trim();
+  return s.replace(/^0+/, '') || s;
+}
+
+function mergeAgeProblemRegistryEntries(incomingReg, incomingWinsOnTie) {
+  let changed = false;
+  if (!incomingReg || typeof incomingReg !== 'object' || Array.isArray(incomingReg)) return false;
+  Object.keys(incomingReg).forEach(rawKey => {
+    const entry = incomingReg[rawKey];
+    if (!entry || typeof entry !== 'object') return;
+    const rawId = String(entry.emp_id || rawKey || '').toUpperCase().trim();
+    const ck = normalizeAgeRegistryKey(rawId);
+    if (!ck) return;
+    const nextStatus = normalizeAgeStatusValue(entry.age_status);
+    const nextTs = Number(entry.updated_at || 0) || 0;
+    const nextName = String(entry.name || '').trim();
+    const cur = syncAgeProblemRegistry[ck];
+    const curTs = cur ? (Number(cur.updated_at || 0) || 0) : -1;
+    if (!cur || nextTs > curTs || (nextTs === curTs && incomingWinsOnTie)) {
+      const updated = {
+        emp_id: rawId || (cur && cur.emp_id) || ck,
+        name: nextName || (cur && cur.name) || '',
+        age_status: nextStatus,
+        updated_at: nextTs
+      };
+      if (!cur || cur.age_status !== updated.age_status || cur.updated_at !== updated.updated_at || cur.name !== updated.name) {
+        syncAgeProblemRegistry[ck] = updated;
+        changed = true;
+      }
+    } else if (!cur.name && nextName) {
+      cur.name = nextName;
+      changed = true;
+    }
+  });
+  return changed;
+}
+
+function applyAgeRegistryToEmployeeRecord(rec) {
+  if (!rec || typeof rec !== 'object') return false;
+  const rawId = String(rec.emp_id || rec.id || rec.code || rec.emp_code || '').toUpperCase().trim();
+  const ck = normalizeAgeRegistryKey(rawId);
+  if (!ck) return false;
+  const regEntry = syncAgeProblemRegistry[ck] || syncAgeProblemRegistry[rawId];
+  const recAgeTs = Number(rec._age_status_updated_at || 0) || 0;
+  const recAgeStatus = normalizeAgeStatusValue(rec.age_status);
+  let regChanged = false;
+  if (regEntry && regEntry.age_status) {
+    const regTs = Number(regEntry.updated_at || 0) || 0;
+    if (regTs >= recAgeTs) {
+      rec.age_status = normalizeAgeStatusValue(regEntry.age_status);
+      rec._age_status_updated_at = regTs;
+    } else {
+      rec.age_status = recAgeStatus;
+      syncAgeProblemRegistry[ck] = {
+        emp_id: rawId || ck,
+        name: String(rec.name || regEntry.name || '').trim(),
+        age_status: recAgeStatus,
+        updated_at: recAgeTs
+      };
+      regChanged = true;
+    }
+  } else {
+    rec.age_status = recAgeStatus;
+    if (recAgeStatus === 'AGE_PROBLEM' && recAgeTs > 0) {
+      syncAgeProblemRegistry[ck] = {
+        emp_id: rawId || ck,
+        name: String(rec.name || '').trim(),
+        age_status: 'AGE_PROBLEM',
+        updated_at: recAgeTs
+      };
+      regChanged = true;
+    }
+  }
+  return regChanged;
+}
 let syncDolRecords = readJsonFile('dol_records.json', {}); // id -> DOL challan
 let syncAdvances = readJsonFile('advances.json', {}); // id -> advance record
 let syncAdvanceDeductions = readJsonFile('advance_deductions.json', {}); // id -> deduction record
@@ -327,7 +416,9 @@ if (Array.isArray(syncEmployeeMaster)) {
     if (!rec || typeof rec !== 'object') return rec;
     const prevPf = rec.pf_no, prevAc = rec.account_no;
     sanitizeEmployeeMasterRecord(rec);
-    if (rec.pf_no !== prevPf || rec.account_no !== prevAc) changedOnBoot = true;
+    const prevAge = rec.age_status;
+    applyAgeRegistryToEmployeeRecord(rec);
+    if (rec.pf_no !== prevPf || rec.account_no !== prevAc || rec.age_status !== prevAge) changedOnBoot = true;
     return rec;
   });
   if (changedOnBoot && process.env.NODE_ENV !== 'test') {
@@ -1472,7 +1563,8 @@ app.get('/api/sync/state', (req, res) => {
     files: formattedFiles,
     files_count: allFiles.length,
     tombstones: filesDb.tombstones,
-    employee_master: syncEmployeeMaster
+    employee_master: syncEmployeeMaster,
+    age_problem_registry: syncAgeProblemRegistry
   });
 });
 
@@ -2773,6 +2865,62 @@ app.all('/functions/v1/dol-api', (req, res) => {
   }
 });
 
+// ── Persistent Age Problem / Regular Registry (Survives Master Clear & Fresh Re-upload) ──
+app.get('/api/sync/age-problem-registry', (req, res) => {
+  return res.json({ ok: true, registry: syncAgeProblemRegistry || {} });
+});
+
+app.post('/api/sync/age-problem-registry', (req, res) => {
+  try {
+    const body = req.body || {};
+    let regChanged = false;
+    if (body.emp_id || body.id || body.code) {
+      const rawId = String(body.emp_id || body.id || body.code || '').toUpperCase().trim();
+      const ck = normalizeAgeRegistryKey(rawId);
+      if (!ck) return res.status(400).json({ ok: false, error: 'emp_id required' });
+      const ts = Number(body.updated_at || body.ts || Date.now()) || Date.now();
+      const status = normalizeAgeStatusValue(body.age_status);
+      const name = String(body.name || '').trim();
+      const incomingObj = {};
+      incomingObj[ck] = { emp_id: rawId || ck, name, age_status: status, updated_at: ts };
+      if (mergeAgeProblemRegistryEntries(incomingObj, true)) regChanged = true;
+    }
+    if (body.registry && typeof body.registry === 'object') {
+      if (mergeAgeProblemRegistryEntries(body.registry, true)) regChanged = true;
+    }
+    if (regChanged) {
+      writeJsonFile('age_problem_registry.json', syncAgeProblemRegistry);
+    }
+    let emChanged = false;
+    if (Array.isArray(syncEmployeeMaster)) {
+      syncEmployeeMaster.forEach(rec => {
+        if (!rec || typeof rec !== 'object') return;
+        const prev = rec.age_status;
+        const prevTs = rec._age_status_updated_at;
+        applyAgeRegistryToEmployeeRecord(rec);
+        if (rec.age_status !== prev || rec._age_status_updated_at !== prevTs) emChanged = true;
+      });
+      if (emChanged) {
+        writeJsonFile('employee_master.json', syncEmployeeMaster);
+      }
+    }
+    broadcastEvent('age_problem_registry_updated', {
+      registry: syncAgeProblemRegistry,
+      timestamp: Date.now()
+    });
+    if (emChanged) {
+      broadcastEvent('employee_master_updated', {
+        records: syncEmployeeMaster,
+        count: syncEmployeeMaster.length,
+        mode: 'upsert'
+      });
+    }
+    return res.json({ ok: true, saved: true, registry: syncAgeProblemRegistry });
+  } catch (err) {
+    return res.status(500).json({ ok: false, error: err.message });
+  }
+});
+
 // ── Employee Master State & Save ──
 app.get('/api/sync/employee-master', (req, res) => {
   return res.json({ ok: true, records: syncEmployeeMaster || [], count: (syncEmployeeMaster || []).length });
@@ -2898,6 +3046,7 @@ app.post('/api/sync/employee-master', (req, res) => {
     // If authoritative replacement:
     if (isReplace) {
       const newMap = {};
+      let regChangedReplace = false;
       records.forEach(r => {
         if (!r) return;
         const k = String(r.emp_id || r.id || r.code || r.emp_code || '').toUpperCase().trim();
@@ -2909,8 +3058,13 @@ app.post('/api/sync/employee-master', (req, res) => {
         const cleaned = Object.assign({}, r);
         cleaned.emp_id = k;
         sanitizeEmployeeMasterRecord(cleaned);
+        if (applyAgeRegistryToEmployeeRecord(cleaned)) regChangedReplace = true;
         newMap[k] = cleaned;
       });
+      if (regChangedReplace) {
+        writeJsonFile("age_problem_registry.json", syncAgeProblemRegistry);
+        broadcastEvent('age_problem_registry_updated', { registry: syncAgeProblemRegistry, timestamp: Date.now() });
+      }
       if (tombstonesChanged) {
         writeJsonFile("tombstones_employees.json", empTombstones);
       }
@@ -2929,6 +3083,7 @@ app.post('/api/sync/employee-master', (req, res) => {
       if (eid) emMap[eid] = e;
     });
 
+    let regChangedUpsert = false;
     records.forEach(r => {
       if (!r) return;
       const k = String(r.emp_id || r.id || r.code || r.emp_code || '').toUpperCase().trim();
@@ -2944,11 +3099,23 @@ app.post('/api/sync/employee-master', (req, res) => {
       Object.keys(r).forEach(p => {
         if (r[p] !== undefined && r[p] !== null) merged[p] = r[p];
       });
+      // Keep the newer age_status between existing and incoming
+      const exAgeTs = Number(existing._age_status_updated_at || 0) || 0;
+      const incAgeTs = Number(r._age_status_updated_at || 0) || 0;
+      if (exAgeTs > incAgeTs) {
+        merged.age_status = normalizeAgeStatusValue(existing.age_status);
+        merged._age_status_updated_at = exAgeTs;
+      }
       merged.emp_id = k;
       sanitizeEmployeeMasterRecord(merged);
+      if (applyAgeRegistryToEmployeeRecord(merged)) regChangedUpsert = true;
       emMap[k] = merged;
     });
 
+    if (regChangedUpsert) {
+      writeJsonFile("age_problem_registry.json", syncAgeProblemRegistry);
+      broadcastEvent('age_problem_registry_updated', { registry: syncAgeProblemRegistry, timestamp: Date.now() });
+    }
     if (tombstonesChanged) {
       writeJsonFile("tombstones_employees.json", empTombstones);
     }

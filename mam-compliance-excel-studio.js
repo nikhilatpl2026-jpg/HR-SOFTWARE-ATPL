@@ -11,6 +11,7 @@
   const STORAGE_TOMBS_KEY = 'ATPL_ComplianceTombstones_V1';
   const STORAGE_ACTIVE_KEY = 'ATPL_ComplianceActiveMonth_V1';
   const STORAGE_PROFILES_KEY = 'ATPL_ComplianceProfiles_V1';
+  const STORAGE_AGE_REGISTRY_KEY = 'ATPL_AGE_PROBLEM_REGISTRY_V1';
   const CHANNEL_NAME = 'ATPL_ERP_TRIGGER_BUS';
 
   const MAIN_HEADERS = [
@@ -844,6 +845,61 @@
     return Math.min(ceil, cap);
   }
 
+  function normalizeAgeStatus(val) {
+    const u = text(val).toUpperCase().replace(/[\s\-]+/g, '_');
+    if (u === 'AGE_PROBLEM' || u === 'AGEPROBLEM' || u === 'AGE_ISSUE' || u === 'AGE') {
+      return 'AGE_PROBLEM';
+    }
+    return 'REGULAR';
+  }
+
+  function getAgeProblemRegistry(opts) {
+    if (opts && opts.ageProblemRegistry && typeof opts.ageProblemRegistry === 'object' && !Array.isArray(opts.ageProblemRegistry)) {
+      return opts.ageProblemRegistry;
+    }
+    try {
+      if (root.ATPLEmployeeMasterRealtimeEngine && typeof root.ATPLEmployeeMasterRealtimeEngine.getAgeProblemRegistry === 'function') {
+        const reg = root.ATPLEmployeeMasterRealtimeEngine.getAgeProblemRegistry();
+        if (reg && typeof reg === 'object' && !Array.isArray(reg)) return reg;
+      }
+    } catch (_) {}
+    try {
+      if (typeof localStorage !== 'undefined') {
+        const raw = localStorage.getItem(STORAGE_AGE_REGISTRY_KEY);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) return parsed;
+        }
+      }
+    } catch (_) {}
+    return {};
+  }
+
+  function isEmployeeAgeProblem(empId, empObj, opts) {
+    const rawId = cleanCode(empId || (empObj && (empObj.emp_id || empObj.employee_id || empObj.code || empObj.empId))).toUpperCase();
+    const ck = codeKey(rawId);
+    let resolvedEmp = empObj || null;
+    if (!resolvedEmp && ck && !opts) {
+      try {
+        const emps = getEmployeeMasterList();
+        if (emps && emps.length) {
+          resolvedEmp = emps.find(e => e && codeKey(e.emp_id || e.employee_id || e.code) === ck) || null;
+        }
+      } catch (_) {}
+    }
+    const reg = getAgeProblemRegistry(opts);
+    const regEntry = (ck && reg[ck]) || (rawId && reg[rawId]) || null;
+    const empAgeTs = resolvedEmp ? (Number(resolvedEmp._age_status_updated_at || 0) || 0) : 0;
+    const empAgeVal = resolvedEmp ? normalizeAgeStatus(resolvedEmp.age_status || resolvedEmp.ageStatus) : 'REGULAR';
+    if (regEntry && regEntry.age_status) {
+      const regTs = Number(regEntry.updated_at || 0) || 0;
+      if (!resolvedEmp || regTs >= empAgeTs) {
+        return normalizeAgeStatus(regEntry.age_status) === 'AGE_PROBLEM';
+      }
+    }
+    return empAgeVal === 'AGE_PROBLEM';
+  }
+
   function isManishaJuneja(row) {
     if (!row) return false;
     const nk = nameKey(row.name || row.empName);
@@ -1015,6 +1071,67 @@
       row.status = 'REVIEW';
       return row;
     }
+
+    const isAgeProb = Boolean(row.ageProblem || normalizeAgeStatus(row.ageStatus || row.age_status) === 'AGE_PROBLEM');
+    if (isAgeProb) {
+      row.ageProblem = true;
+      row.ageStatus = 'AGE_PROBLEM';
+      row.basic = Math.max(0, num(row.basic) || 0);
+      const hasExpHra = row.hra !== undefined && row.hra !== null && row.hra !== '';
+      if (row._salaryPartsEdited) {
+        row.hra = Math.max(0, num(row.hra) || 0);
+        row.gross = round0(row.basic + row.hra);
+      } else {
+        row.gross = Math.max(0, num(row.gross) || 0);
+        row.hra = hasExpHra ? Math.max(0, num(row.hra) || 0) : Math.max(0, round0(row.gross - row.basic));
+        if (row.gross <= 0 && (row.basic > 0 || row.hra > 0)) {
+          row.gross = round0(row.basic + row.hra);
+        }
+      }
+      row.workingDays = 0;
+      row.sunAllow = 0;
+      row.hd = 0;
+      row.paidDays = 0;
+      row.absent = row.monthDays;
+      row.overtimeHours = 0;
+      row.earnBasic = 0;
+      row.earnHra = 0;
+      row.grossEarned = 0;
+      row.earnedBonus = 0;
+      row.otAmount = 0;
+      row.totalGross = 0;
+      row.manualAmount = num(row.manualAmount);
+      row.diffAmount = row.manualAmount === null
+        ? 0
+        : (s.clampNegativeDiff ? Math.max(0, round0(row.manualAmount)) : round0(row.manualAmount));
+      row.pfMode = 'NONE';
+      row.esiMode = 'NONE';
+      row.pfLocked4200 = false;
+      row.pfBandApplied = false;
+      row.pfBandLower = 0;
+      row.pfBandUpper = 0;
+      row.pfWage = 0;
+      row.pfEmployee = 0;
+      row.pfEmployer = 0;
+      row.esiWage = 0;
+      row.esiEmployee = 0;
+      row.esiEmployer = 0;
+      row.advance = Math.max(0, num(row.advance) || 0);
+      row.totalDeduction = round0(row.advance);
+      row.netPayable = 0;
+      if (!row._remarksEdited) {
+        row.remarks = 'off roll';
+      }
+      const aFlags = ['Age Problem (100% Diff · ₹0 PF/ESIC)'];
+      if (!row.masterMatched) aFlags.push('Missing in Employee Master');
+      if (row.isDuplicate) aFlags.push('Duplicate Code in Mam');
+      if (row.cardShiftedFrom) aFlags.push('Card Shifted: ' + row.cardShiftedFrom + ' → ' + row.category);
+      row.flags = aFlags;
+      row.status = 'REVIEW';
+      return row;
+    }
+    row.ageProblem = false;
+    row.ageStatus = 'REGULAR';
 
     row.basic = Math.max(0, num(row.basic) || 0);
     const hasExplicitHra = row.hra !== undefined && row.hra !== null && row.hra !== '';
@@ -1211,6 +1328,7 @@
     const masterCardMap = buildMasterCardMap(employees);
     const profiles = opts.profiles || { byCode: {}, byName: {} };
     const advanceMap = opts.advanceMap || {};
+    const ageReg = getAgeProblemRegistry(opts);
 
     const codeCounts = {};
     (mamRows || []).forEach(m => {
@@ -1291,8 +1409,9 @@
       const ifsc = text(emp && emp.ifsc) || '';
       const accountNo = text(emp && (emp.account_no || emp.accountNo)) || '';
 
+      const isAgeProb = !isUncoded && isEmployeeAgeProblem(empId, emp, { ageProblemRegistry: ageReg });
       const advAmt = (!isUncoded && s.autoPullAdvance && ck && num(advanceMap[ck]) !== null) ? round0(advanceMap[ck]) : 0;
-      const derived = isUncoded
+      const derived = (isUncoded || isAgeProb)
         ? { paidDays: 0, workingDays: 0, sunAllow: 0, hd: 0, overtimeHours: 0, totalGross: 0 }
         : deriveDaysAndOt(m.manualAmount, basic, gross, s);
 
@@ -1335,14 +1454,16 @@
         totalGross: 0,
         manualAmount: m.manualAmount === null ? 0 : round0(m.manualAmount),
         diffAmount: 0,
+        ageProblem: isAgeProb,
+        ageStatus: isAgeProb ? 'AGE_PROBLEM' : 'REGULAR',
         pfMode: (() => {
-          if (!validId(pfNo)) return 'NONE';
+          if (isAgeProb || !validId(pfNo)) return 'NONE';
           let mPf = (prof && prof.pfMode && !(prof.pfMode === 'CAP_15000' && isOfficeStaffRow({ department, designation, cat1, category }))) ? prof.pfMode : 'AUTO';
           if (mPf === 'NONE') mPf = 'AUTO';
           return mPf;
         })(),
         esiMode: (() => {
-          if (!validId(esiNo)) return 'NONE';
+          if (isAgeProb || !validId(esiNo)) return 'NONE';
           let mEsi = (prof && prof.esiMode) || 'AUTO';
           if (mEsi === 'NONE') mEsi = 'AUTO';
           return mEsi;
@@ -2477,6 +2598,9 @@
     computeLastMonthAudit,
     indexEmployeeMaster,
     maxRealisticOtForWorkingDays,
+    normalizeAgeStatus,
+    getAgeProblemRegistry,
+    isEmployeeAgeProblem,
     isManishaJuneja,
     isOfficeStaffRow,
     splitPaidDays,
@@ -2612,6 +2736,7 @@
     sh.settings = Object.assign({}, sh.settings || {}, s, { _v2CleanDiff: true });
     const emps = getEmployeeMasterList();
     const master = emps.length ? indexEmployeeMaster(emps) : null;
+    const ageReg = getAgeProblemRegistry();
     sh.rows.forEach(r => {
       if (!r) return;
       r.category = canonicalizeCardCategory(r.category) || 'OTHER';
@@ -2619,12 +2744,13 @@
       if (r.cardShiftedFrom) r.cardShiftedFrom = canonicalizeCardCategory(r.cardShiftedFrom) || r.cardShiftedFrom;
       const isUnc = !!(r.isUncoded || (text(r.empId) && isUncodedOrTempCode(r.empId)));
       let statChanged = false;
+      let matchedEmp = null;
       if (!isUnc && master) {
         const ck = codeKey(r.empId);
-        const emp = (ck && master.byCode[ck]) || null;
-        if (emp) {
+        matchedEmp = (ck && master.byCode[ck]) || null;
+        if (matchedEmp) {
           if (!r._pfNoEdited) {
-            const nextPfNo = validId(emp.pf_no || emp.pfNo) ? text(emp.pf_no || emp.pfNo) : 'NA';
+            const nextPfNo = validId(matchedEmp.pf_no || matchedEmp.pfNo) ? text(matchedEmp.pf_no || matchedEmp.pfNo) : 'NA';
             if (nextPfNo !== (validId(r.pfNo) ? text(r.pfNo) : 'NA')) {
               r.pfNo = nextPfNo;
               r.masterMatched = true;
@@ -2632,7 +2758,7 @@
             }
           }
           if (!r._esiNoEdited) {
-            const nextEsiNo = validId(emp.esi_no || emp.esiNo) ? text(emp.esi_no || emp.esiNo) : 'NA';
+            const nextEsiNo = validId(matchedEmp.esi_no || matchedEmp.esiNo) ? text(matchedEmp.esi_no || matchedEmp.esiNo) : 'NA';
             if (nextEsiNo !== (validId(r.esiNo) ? text(r.esiNo) : 'NA')) {
               r.esiNo = nextEsiNo;
               r.masterMatched = true;
@@ -2641,7 +2767,32 @@
           }
         }
       }
-      if (!isUnc) {
+      const prevAgeProb = Boolean(r.ageProblem || normalizeAgeStatus(r.ageStatus || r.age_status) === 'AGE_PROBLEM');
+      const nextAgeProb = !isUnc && isEmployeeAgeProblem(r.empId, matchedEmp, { ageProblemRegistry: ageReg });
+      if (nextAgeProb !== prevAgeProb) {
+        r.ageProblem = nextAgeProb;
+        r.ageStatus = nextAgeProb ? 'AGE_PROBLEM' : 'REGULAR';
+        statChanged = true;
+        if (!nextAgeProb && !r._attendanceEdited) {
+          const dReg = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
+          r.paidDays = dReg.paidDays;
+          r.workingDays = dReg.workingDays;
+          r.sunAllow = dReg.sunAllow;
+          r.hd = dReg.hd || 0;
+          r.overtimeHours = dReg.overtimeHours;
+          r._attendancePartsLocked = false;
+        }
+      } else {
+        r.ageProblem = nextAgeProb;
+        r.ageStatus = nextAgeProb ? 'AGE_PROBLEM' : 'REGULAR';
+      }
+      if (!isUnc && nextAgeProb) {
+        if (r.pfMode !== 'NONE' || r.esiMode !== 'NONE' || (Number(r.pfEmployee) || 0) > 0 || (Number(r.esiEmployee) || 0) > 0 || (Number(r.paidDays) || 0) > 0 || (Number(r.totalGross) || 0) > 0) {
+          r.pfMode = 'NONE';
+          r.esiMode = 'NONE';
+          statChanged = true;
+        }
+      } else if (!isUnc) {
         const hasPf = validId(r.pfNo);
         const hasEsi = validId(r.esiNo);
         if (hasPf && r.pfMode === 'NONE' && !r._pfModeEdited) {
@@ -2658,7 +2809,7 @@
         if (hasEsi && (Number(r.paidDays) || 0) > 0 && (Number(r.earnBasic) || 0) > 0 && (Number(r.gross) || 0) > 0 && (Number(r.esiEmployee) || 0) === 0 && r.esiMode !== 'NONE') statChanged = true;
       }
       const maxOtAllowed = maxRealisticOtForWorkingDays(r.workingDays, r.paidDays, s.maxOtHours);
-      const needsHeal = !r._attendanceEdited && !r._otEdited && (
+      const needsHeal = !nextAgeProb && !r._attendanceEdited && !r._otEdited && (
         (r.paidDays > 0 && (Number(r.overtimeHours) || 0) > maxOtAllowed) ||
         (r.manualAmount !== null && r.manualAmount > 0 && (Number(r.totalGross) || 0) > r.manualAmount) ||
         (r.manualAmount > 0 && s.smallOffRollCutoff > 0 && r.manualAmount < s.smallOffRollCutoff && (Number(r.paidDays) || 0) > 0)
@@ -2977,9 +3128,9 @@
     const syncActiveSheetMasterStatutory = () => {
       const sh = activeSheet();
       if (!sh || !Array.isArray(sh.rows) || !sh.rows.length) return;
-      const before = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee].join('|')).join(';');
+      const before = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee, r.diffAmount, r.paidDays, r.ageProblem ? 1 : 0].join('|')).join(';');
       hydrateSheetRows(sh);
-      const after = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee].join('|')).join(';');
+      const after = sh.rows.map(r => [r.pfNo, r.esiNo, r.pfEmployee, r.esiEmployee, r.diffAmount, r.paidDays, r.ageProblem ? 1 : 0].join('|')).join(';');
       if (before !== after) {
         render();
         scheduleSyncActiveSheet();
@@ -2990,6 +3141,10 @@
         const emBc = new root.BroadcastChannel('atpl_em_realtime_sync');
         emBc.onmessage = () => setTimeout(syncActiveSheetMasterStatutory, 50);
       } catch (_) {}
+      try {
+        const emSyncBus = new root.BroadcastChannel('ATPL_EMPLOYEE_MASTER_SYNC_BUS');
+        emSyncBus.onmessage = () => setTimeout(syncActiveSheetMasterStatutory, 60);
+      } catch (_) {}
     }
     root.addEventListener('storage', e => {
       if (e.key === 'ATPL_TRIGGER_EVENT' && e.newValue) {
@@ -2998,7 +3153,7 @@
           if (ev && ev.action && ev.action.indexOf('compliance_sheet') === 0) pullRemoteSheets();
         } catch (_) {}
       }
-      if (e.key === 'AroraTextilesEmployeeMasterV3' || e.key === 'ATPL_EM_REALTIME_SIGNAL') {
+      if (e.key === 'AroraTextilesEmployeeMasterV3' || e.key === 'ATPL_EM_REALTIME_SIGNAL' || e.key === STORAGE_AGE_REGISTRY_KEY) {
         setTimeout(syncActiveSheetMasterStatutory, 50);
       }
     });
@@ -3012,6 +3167,8 @@
         const es = new root.EventSource(getSyncApiBase() + '/api/sync/events');
         es.addEventListener('compliance_sheet_saved', () => pullRemoteSheets());
         es.addEventListener('compliance_sheet_deleted', () => pullRemoteSheets());
+        es.addEventListener('age_problem_registry_updated', () => setTimeout(syncActiveSheetMasterStatutory, 80));
+        es.addEventListener('employee_master_updated', () => setTimeout(syncActiveSheetMasterStatutory, 80));
       } catch (_) {}
     }
   }
@@ -3146,8 +3303,18 @@
     let cappedCount = 0;
     let zeroDayCount = 0;
 
+    const ageRegLm = getAgeProblemRegistry();
     sh.rows.forEach(r => {
       if (r.isUncoded || isUncodedOrTempCode(r.empId)) {
+        recalculateRow(r, s);
+        zeroDayCount++;
+        return;
+      }
+      if (isEmployeeAgeProblem(r.empId, null, { ageProblemRegistry: ageRegLm }) || r.ageProblem) {
+        r.ageProblem = true;
+        r.ageStatus = 'AGE_PROBLEM';
+        r.pfMode = 'NONE';
+        r.esiMode = 'NONE';
         recalculateRow(r, s);
         zeroDayCount++;
         return;
@@ -3496,15 +3663,17 @@
         row._otEdited = true;
         row.overtimeHours = Math.max(0, Number(row.overtimeHours) || 0);
       } else if (field === 'manualAmount' || (!row._attendanceEdited && (field === 'basic' || field === 'hra' || field === 'gross' || field === 'monthDays'))) {
-        const rowSettings = Object.assign({}, s, { monthDays });
-        const d = deriveDaysAndOt(row.manualAmount, row.basic, row.gross, rowSettings);
-        row.paidDays = d.paidDays;
-        row.workingDays = d.workingDays;
-        row.sunAllow = d.sunAllow;
-        row.hd = d.hd || 0;
-        row.overtimeHours = d.overtimeHours;
-        row._attendanceEdited = false;
-        row._attendancePartsLocked = false;
+        if (!row.ageProblem) {
+          const rowSettings = Object.assign({}, s, { monthDays });
+          const d = deriveDaysAndOt(row.manualAmount, row.basic, row.gross, rowSettings);
+          row.paidDays = d.paidDays;
+          row.workingDays = d.workingDays;
+          row.sunAllow = d.sunAllow;
+          row.hd = d.hd || 0;
+          row.overtimeHours = d.overtimeHours;
+          row._attendanceEdited = false;
+          row._attendancePartsLocked = false;
+        }
       }
     } else {
       row[field] = field === 'category' ? (canonicalizeCardCategory(rawVal) || 'OTHER') : text(rawVal);
@@ -3542,6 +3711,25 @@
           if (!row.ifsc) row.ifsc = text(emp.ifsc);
           if (!row.accountNo) row.accountNo = text(emp.account_no);
           row.masterMatched = true;
+          }
+          const wasAgeProb = !!row.ageProblem;
+          const nextAgeProbEdit = isEmployeeAgeProblem(row.empId, emp);
+          row.ageProblem = nextAgeProbEdit;
+          row.ageStatus = nextAgeProbEdit ? 'AGE_PROBLEM' : 'REGULAR';
+          if (nextAgeProbEdit) {
+            row.pfMode = 'NONE';
+            row.esiMode = 'NONE';
+          } else if (wasAgeProb) {
+            if (validId(row.pfNo) && !row._pfModeEdited) row.pfMode = 'AUTO';
+            if (validId(row.esiNo) && !row._esiModeEdited) row.esiMode = 'AUTO';
+            if (!row._attendanceEdited) {
+              const dEmp = deriveDaysAndOt(row.manualAmount, row.basic, row.gross, Object.assign({}, s, { monthDays: row.monthDays || s.monthDays }));
+              row.paidDays = dEmp.paidDays;
+              row.workingDays = dEmp.workingDays;
+              row.sunAllow = dEmp.sunAllow;
+              row.hd = dEmp.hd || 0;
+              row.overtimeHours = dEmp.overtimeHours;
+            }
           }
         }
       }
@@ -3586,6 +3774,7 @@
     if (holdCb && document.activeElement !== holdCb) holdCb.checked = !!row.paymentHold;
     tr.dataset.remarks = norm(row.remarks);
     tr.classList.toggle('mcs-row-hold', !!row.paymentHold);
+    tr.classList.toggle('mcs-row-off', !!row.masterMatched && (norm(row.remarks) === 'off roll' || (Number(row.paidDays) || 0) <= 0));
     const activeCell = document.activeElement && document.activeElement.closest('[data-field]');
     if (activeCell) {
       const key = activeCell.dataset.field;
@@ -3840,6 +4029,7 @@
     const master = indexEmployeeMaster(emps);
     const masterCardMap = buildMasterCardMap(emps);
     const advMap = pullAdvances ? getAdvanceBalanceMap() : {};
+    const ageRegRef = getAgeProblemRegistry();
     let updatedCount = 0;
 
     (sh.rows || []).forEach(r => {
@@ -3853,6 +4043,9 @@
       }
       const ck = codeKey(r.empId);
       const emp = (ck && master.byCode[ck]) || null;
+      const isAgeProbRef = isEmployeeAgeProblem(r.empId, emp, { ageProblemRegistry: ageRegRef });
+      r.ageProblem = isAgeProbRef;
+      r.ageStatus = isAgeProbRef ? 'AGE_PROBLEM' : 'REGULAR';
       if (emp) {
         updatedCount++;
         r.empId = cleanCode(emp.emp_id || r.empId);
@@ -3896,7 +4089,10 @@
       if (pullAdvances && ck && num(advMap[ck]) !== null) {
         r.advance = round0(advMap[ck]);
       }
-      if (!r._attendanceEdited) {
+      if (isAgeProbRef) {
+        r.pfMode = 'NONE';
+        r.esiMode = 'NONE';
+      } else if (!r._attendanceEdited) {
         const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
         r.paidDays = d.paidDays;
         r.workingDays = d.workingDays;
@@ -3928,7 +4124,7 @@
     if ($('mcsTopHoliday')) $('mcsTopHoliday').value = String(hdVal);
     if ($('mcsSetHolidayDays')) $('mcsSetHolidayDays').value = String(hdVal);
     (sh.rows || []).forEach(r => {
-      if (r.isUncoded || isUncodedOrTempCode(r.empId)) {
+      if (r.isUncoded || isUncodedOrTempCode(r.empId) || r.ageProblem || isEmployeeAgeProblem(r.empId)) {
         recalculateRow(r, s);
         return;
       }
@@ -3980,7 +4176,7 @@
     sh.settings = s;
     (sh.rows || []).forEach(r => {
       r.monthDays = s.monthDays;
-      if (!r._attendanceEdited) {
+      if (!r.ageProblem && !isEmployeeAgeProblem(r.empId) && !r._attendanceEdited) {
         const d = deriveDaysAndOt(r.manualAmount, r.basic, r.gross, s);
         r.paidDays = d.paidDays;
         r.workingDays = d.workingDays;

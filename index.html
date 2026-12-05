@@ -4153,6 +4153,7 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
               <th onclick="emSort('emp_id')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">EMP ID ↕</th>
               <th onclick="emSort('name')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer;min-width:160px" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">EMPLOYEE NAME ↕</th>
               <th onclick="emSort('status')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer;min-width:110px" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">STATUS ↕</th>
+              <th onclick="emSort('age_status')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer;min-width:130px" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">AGE PROBLEM / REGULAR ↕</th>
               <th style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;min-width:140px">FATHER'S NAME</th>
               <th onclick="emSort('dob')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">D.O.B ↕</th>
               <th onclick="emSort('doj')" style="padding:9px 10px;text-align:left;color:#64748b;font-size:9px;font-weight:700;text-transform:uppercase;letter-spacing:1px;white-space:nowrap;cursor:pointer" onmouseover="this.style.color='#a5b4fc'" onmouseout="this.style.color='#64748b'">D.O.J ↕</th>
@@ -10747,6 +10748,7 @@ var EM_FIELDS = [
   {key:'dob',      label:'Date of Birth (DD-MM-YYYY)', type:'text', wide:false, required:false},
   {key:'doj',      label:'Date of Joining (DD-MM-YYYY)', type:'text', wide:false, required:false},
   {key:'status',   label:'Employment Status',   type:'select', wide:false, required:false, options:['ACTIVE','LEFT']},
+  {key:'age_status', label:'Age Problem / Regular', type:'select', wide:false, required:false, options:['REGULAR','AGE_PROBLEM']},
   {key:'dol',      label:'Date of Leaving / DOL (DD-MM-YYYY)', type:'text', wide:false, required:false},
   {key:'pf_no',    label:'PF Number',          type:'text',   wide:false, required:false},
   {key:'esi_no',   label:'ESI / IP Number',    type:'text',   wide:false, required:false},
@@ -10772,6 +10774,68 @@ function emIsLeft(e) {
   if (dol && dol !== 'NA' && dol !== '-' && dol !== '—') return true;
   return false;
 }
+
+function emNormalizeAgeStatus(val) {
+  var s = String(val == null ? '' : val).toUpperCase().trim().replace(/[\s\-]+/g, '_');
+  if (s === 'AGE_PROBLEM' || s === 'AGEPROBLEM' || s === 'AGE_ISSUE' || s === 'AGE') {
+    return 'AGE_PROBLEM';
+  }
+  return 'REGULAR';
+}
+window.emNormalizeAgeStatus = emNormalizeAgeStatus;
+
+function emReadAgeRegistry() {
+  try {
+    if (window.ATPLEmployeeMasterRealtimeEngine && typeof window.ATPLEmployeeMasterRealtimeEngine.getAgeProblemRegistry === 'function') {
+      return window.ATPLEmployeeMasterRealtimeEngine.getAgeProblemRegistry() || {};
+    }
+    var raw = localStorage.getItem('ATPL_AGE_PROBLEM_REGISTRY_V1');
+    if (!raw) return {};
+    var parsed = JSON.parse(raw);
+    return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+  } catch(_) { return {}; }
+}
+
+function emIsAgeProblem(e) {
+  if (!e) return false;
+  var rawId = String(e.emp_id || e.id || e.code || '').toUpperCase().trim();
+  var ck = rawId.replace(/^0+/, '') || rawId;
+  var reg = emReadAgeRegistry();
+  var entry = (ck && reg[ck]) || (rawId && reg[rawId]) || null;
+  var recAgeTs = Number(e._age_status_updated_at || 0) || 0;
+  var recVal = emNormalizeAgeStatus(e.age_status);
+  if (entry && entry.age_status) {
+    var regTs = Number(entry.updated_at || 0) || 0;
+    if (regTs >= recAgeTs) {
+      return emNormalizeAgeStatus(entry.age_status) === 'AGE_PROBLEM';
+    }
+  }
+  return recVal === 'AGE_PROBLEM';
+}
+window.emIsAgeProblem = emIsAgeProblem;
+
+function emApplyAgeRegistry(list) {
+  if (!Array.isArray(list)) return list;
+  if (window.ATPLEmployeeMasterRealtimeEngine && typeof window.ATPLEmployeeMasterRealtimeEngine.applyAgeProblemRegistry === 'function') {
+    return window.ATPLEmployeeMasterRealtimeEngine.applyAgeProblemRegistry(list);
+  }
+  var reg = emReadAgeRegistry();
+  list.forEach(function(rec) {
+    if (!rec || typeof rec !== 'object') return;
+    var rawId = String(rec.emp_id || rec.id || rec.code || '').toUpperCase().trim();
+    var ck = rawId.replace(/^0+/, '') || rawId;
+    var entry = (ck && reg[ck]) || (rawId && reg[rawId]) || null;
+    var recAgeTs = Number(rec._age_status_updated_at || 0) || 0;
+    if (entry && entry.age_status && Number(entry.updated_at || 0) >= recAgeTs) {
+      rec.age_status = emNormalizeAgeStatus(entry.age_status);
+      rec._age_status_updated_at = Number(entry.updated_at || 0) || 0;
+    } else {
+      rec.age_status = emNormalizeAgeStatus(rec.age_status);
+    }
+  });
+  return list;
+}
+window.emApplyAgeRegistry = emApplyAgeRegistry;
 
 window.emSetStatusFilter = function(filterMode) {
   EM.statusFilter = filterMode || 'all';
@@ -10880,6 +10944,10 @@ function emInit() {
       }
     }
 
+    // Apply persistent Age Problem / Regular registry before caching & rendering
+    if (Array.isArray(EM.data) && EM.data.length > 0) {
+      emApplyAgeRegistry(EM.data);
+    }
     // Clean any legacy PF / Bank Account collisions before caching & rendering
     if (Array.isArray(EM.data) && EM.data.length > 0) {
       var sanitizedDirty = false;
@@ -10923,6 +10991,7 @@ function emInit() {
           var id = String(e.emp_id || '').toLowerCase().trim();
           return !deletedMap[id] && !deletedMap[id.replace(/^0+/, '')];
         });
+        emApplyAgeRegistry(valid);
         EM.data = valid;
         if (Array.isArray(window.EMP_MASTER_DATA)) {
           window.EMP_MASTER_DATA.length = 0;
@@ -11083,7 +11152,8 @@ function emFilter() {
       (e.father||'').toLowerCase().indexOf(q)>=0 ||
       (e.account_no||'').indexOf(q)>=0 ||
       (e.dol||'').toLowerCase().indexOf(q)>=0 ||
-      (e.status||'').toLowerCase().indexOf(q)>=0;
+      (e.status||'').toLowerCase().indexOf(q)>=0 ||
+      (emIsAgeProblem(e) ? 'age problem age_problem' : 'regular').indexOf(q)>=0;
 
     var matchDept = !dept || e.dept===dept;
 
@@ -11151,7 +11221,7 @@ function emRenderTable() {
   var cardHtml = '';
 
   if (slice.length === 0) {
-    tblHtml = '<tr><td colspan="17" style="padding:40px;text-align:center;color:#94a3b8"><div style="font-size:32px;margin-bottom:8px">🔍</div><div style="font-size:14px;font-weight:700;color:#f1f5f9">Koi Employee Record Nahi Mila</div><div style="font-size:12px;margin-top:4px">Kripya filter ya search query change karein.</div></td></tr>';
+    tblHtml = '<tr><td colspan="18" style="padding:40px;text-align:center;color:#94a3b8"><div style="font-size:32px;margin-bottom:8px">🔍</div><div style="font-size:14px;font-weight:700;color:#f1f5f9">Koi Employee Record Nahi Mila</div><div style="font-size:12px;margin-top:4px">Kripya filter ya search query change karein.</div></td></tr>';
     cardHtml = '<div style="padding:40px 20px;text-align:center;color:#94a3b8;background:#1e293b;border-radius:12px;border:1px dashed #334155"><div style="font-size:36px;margin-bottom:8px">🔍</div><div style="font-size:15px;font-weight:700;color:#f1f5f9">Koi Employee Record Nahi Mila</div><div style="font-size:12px;margin-top:4px">Kripya filter ya search query change karein.</div></div>';
   } else {
     slice.forEach(function(e, si) {
@@ -11168,6 +11238,11 @@ function emRenderTable() {
         '<option value="ACTIVE" ' + (!isEmpLeft ? 'selected' : '') + ' style="background:#0f172a;color:#34d399;font-weight:700">🟢 ACTIVE</option>' +
         '<option value="LEFT" ' + (isEmpLeft ? 'selected' : '') + ' style="background:#0f172a;color:#f87171;font-weight:700">🔴 INACTIVE / LEFT' + (e.dol ? ' ('+e.dol+')' : '') + '</option>' +
       '</select>';
+      var isAgeProb = emIsAgeProblem(e);
+      var ageStatusBadge = '<select class="em-age-status-select" onchange="emUpdateAgeStatus('+realIdx+', this.value)" style="padding:3px 7px;border-radius:6px;font-size:9px;font-weight:850;cursor:pointer;outline:none;transition:all .15s;' + (isAgeProb ? 'background:rgba(245,158,11,0.25);color:#fcd34d;border:1px solid rgba(245,158,11,0.7);' : 'background:rgba(59,130,246,0.18);color:#93c5fd;border:1px solid rgba(59,130,246,0.45);') + '">' +
+        '<option value="REGULAR" ' + (!isAgeProb ? 'selected' : '') + ' style="background:#0f172a;color:#93c5fd;font-weight:700">✅ REGULAR</option>' +
+        '<option value="AGE_PROBLEM" ' + (isAgeProb ? 'selected' : '') + ' style="background:#0f172a;color:#fbbf24;font-weight:700">⚠️ AGE PROBLEM</option>' +
+      '</select>';
 
       // 1. Desktop Table Row
       tblHtml += '<tr style="'+rowBg+';border-bottom:1px solid #1e293b;transition:background .1s" onmouseover="this.style.background=\'#1e293b\'" onmouseout="this.style.background=\''+(selected?'#1e1b4b':si%2===0?'#111827':'#0f172a')+'\'">';
@@ -11180,6 +11255,7 @@ function emRenderTable() {
       tblHtml += '</div></td>';
       tblHtml += '<td style="padding:8px 10px"><span style="font-weight:700;color:#f1f5f9;font-size:12px">'+(e.name||'')+'</span></td>';
       tblHtml += '<td style="padding:8px 10px;white-space:nowrap">'+statusBadge+'</td>';
+      tblHtml += '<td style="padding:8px 10px;white-space:nowrap">'+ageStatusBadge+'</td>';
       tblHtml += '<td style="padding:8px 10px;color:#94a3b8;font-size:11px">'+(e.father||'—')+'</td>';
       tblHtml += '<td style="padding:8px 10px;font-family:monospace;font-size:10px;color:#94a3b8">'+(e.dob||'—')+'</td>';
       tblHtml += '<td style="padding:8px 10px;font-family:monospace;font-size:10px;color:#94a3b8">'+(e.doj||'—')+'</td>';
@@ -11217,7 +11293,7 @@ function emRenderTable() {
       cardHtml += '    <div style="flex:1;min-width:0">';
       cardHtml += '      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px">';
       cardHtml += '        <div style="font-size:15px;font-weight:800;color:#f8fafc;letter-spacing:0.1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">'+(e.name||'—')+'</div>';
-      cardHtml += '        <div>'+statusBadge+'</div>';
+      cardHtml += '        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;justify-content:flex-end">'+statusBadge+ageStatusBadge+'</div>';
       cardHtml += '      </div>';
       cardHtml += '      <div style="display:flex;align-items:center;gap:6px;margin-top:2px">';
       cardHtml += '        <span style="font-family:monospace;font-weight:800;color:#818cf8;font-size:11px;background:rgba(99,102,241,0.15);padding:1px 6px;border-radius:4px;border:1px solid rgba(99,102,241,0.3)">#'+(e.emp_id||'')+'</span>';
@@ -11377,6 +11453,61 @@ window.emUpdateStatus = function(idx, newStatus) {
   }
   if (window.showToast) {
     window.showToast('✅ ' + (e.name || e.emp_id) + ' status updated to ' + e.status);
+  }
+};
+
+window.emUpdateAgeStatus = function(idx, newAgeStatus) {
+  var e = EM.data[idx];
+  if (!e) return;
+  var nowTs = Date.now();
+  var targetAge = emNormalizeAgeStatus(newAgeStatus);
+  e.age_status = targetAge;
+  e._age_status_updated_at = nowTs;
+  e._em_updated_at = nowTs;
+  var rawId = String(e.emp_id || e.id || e.code || '').toUpperCase().trim();
+  var ck = rawId.replace(/^0+/, '') || rawId;
+  window.__ATPL_INTERNAL_STORAGE_WRITE = true;
+  try {
+    var reg = {};
+    try { reg = JSON.parse(localStorage.getItem('ATPL_AGE_PROBLEM_REGISTRY_V1') || '{}') || {}; } catch(_) {}
+    if (ck) {
+      reg[ck] = { emp_id: rawId || ck, name: String(e.name || '').trim(), age_status: targetAge, updated_at: nowTs };
+      localStorage.setItem('ATPL_AGE_PROBLEM_REGISTRY_V1', JSON.stringify(reg));
+    }
+    localStorage.setItem('AroraTextilesEmployeeMasterV3', JSON.stringify(EM.data));
+  } catch(_) {} finally {
+    window.__ATPL_INTERNAL_STORAGE_WRITE = false;
+  }
+  if (window.EMP_MASTER_DATA && Array.isArray(window.EMP_MASTER_DATA)) {
+    window.EMP_MASTER_DATA = EM.data.slice();
+  }
+  if (window.ATPLEmployeeMasterRealtimeEngine && typeof window.ATPLEmployeeMasterRealtimeEngine.updateEmployeeAgeStatus === 'function') {
+    window.ATPLEmployeeMasterRealtimeEngine.updateEmployeeAgeStatus(e.emp_id, targetAge, e);
+  } else {
+    try {
+      fetch('/api/sync/age-problem-registry', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ emp_id: e.emp_id, name: e.name || '', age_status: targetAge, updated_at: nowTs })
+      }).catch(function(){});
+    } catch(_) {}
+    if (window.ATPLGoogleSync && typeof window.ATPLGoogleSync.upsertEmployeeMaster === 'function') {
+      window.ATPLGoogleSync.upsertEmployeeMaster([e]);
+    }
+    if (window.ATPLCloudSyncV1 && typeof window.ATPLCloudSyncV1.saveMaster === 'function') {
+      window.ATPLCloudSyncV1.saveMaster(e, { commitLocal: true });
+    }
+  }
+  var savedPage = EM.currentPage || 1;
+  emUpdateStats();
+  emFilter();
+  if (savedPage > 1 && typeof emGoPage === 'function') {
+    var rpp = EM.rowsPerPage || 50;
+    var maxP = Math.max(1, Math.ceil((EM.filtered || []).length / rpp));
+    if (savedPage <= maxP) emGoPage(savedPage);
+  }
+  if (window.showToast) {
+    window.showToast('✅ ' + (e.name || e.emp_id) + ' set to ' + (targetAge === 'AGE_PROBLEM' ? 'AGE PROBLEM (100% Diff)' : 'REGULAR'));
   }
 };
 
@@ -11754,6 +11885,7 @@ var ALL_STANDARD_EM_COLS = [
   {key:'doj',               label:'D.O.J',                     w:'120px', type:'text'},
   {key:'dol',               label:'DOL (EXIT)',                w:'120px', type:'text'},
   {key:'status',            label:'STATUS',                    w:'110px', type:'select', opts:['ACTIVE','LEFT']},
+  {key:'age_status',        label:'AGE PROBLEM / REGULAR',     w:'140px', type:'select', opts:['REGULAR','AGE_PROBLEM']},
   {key:'gender',            label:'GENDER',                    w:'90px',  type:'select', opts:['MALE','FEMALE','OTHER']},
   {key:'pf_no',             label:'PF NO / UAN',               w:'150px', type:'text'},
   {key:'esi_no',            label:'ESI NO / IP',               w:'140px', type:'text'},
@@ -12427,6 +12559,9 @@ th.style.cssText = 'padding:7px 8px;font-size:10px;font-weight:800;color:'+st.co
         if (c.key === 'status') {
           var isL = emIsLeft(e);
           if ((isL && o === 'LEFT') || (!isL && o === 'ACTIVE')) opt.selected = true;
+        } else if (c.key === 'age_status') {
+          var isAp = emIsAgeProblem(e);
+          if ((isAp && o === 'AGE_PROBLEM') || (!isAp && o === 'REGULAR')) opt.selected = true;
         } else if (c.key === 'gender') {
           if (String(curVal || 'MALE').toUpperCase() === o) opt.selected = true;
         } else {
@@ -13265,9 +13400,14 @@ function emSaveModal() {
   });
   var statusEl = getEmfElement('status');
   var dolEl = getEmfElement('dol');
+  var ageStatusEl = getEmfElement('age_status');
   if (statusEl && statusEl.value) {
     newEmp.status = String(statusEl.value).trim().toUpperCase();
     newEmp._status_updated_at = Date.now();
+  }
+  if (ageStatusEl && ageStatusEl.value) {
+    newEmp.age_status = emNormalizeAgeStatus(ageStatusEl.value);
+    newEmp._age_status_updated_at = Date.now();
   }
   if (dolEl) {
     var dv = String(dolEl.value || '').trim();
@@ -13304,6 +13444,7 @@ function emSaveModal() {
     if (typeof atplSanitizeEmployeePfAccount === 'function') atplSanitizeEmployeePfAccount(EM.data[EM.editIdx]);
     savedEmp = EM.data[EM.editIdx];
   } else {
+    emApplyAgeRegistry([newEmp]);
     EM.data.push(newEmp);
     savedEmp = newEmp;
   }
@@ -14135,6 +14276,7 @@ function emSaveBulk() {
 
   try {
     if (window.EM && Array.isArray(window.EM.data)) {
+      emApplyAgeRegistry(window.EM.data);
       localStorage.setItem('AroraTextilesEmployeeMasterV3', JSON.stringify(window.EM.data));
       localStorage.removeItem('ATPL_EMP_MASTER_CLEARED_V1');
     }
@@ -16046,8 +16188,13 @@ window.aroraImportExcel=async function(input){
     if(!best||best.headerRow<0||best.score<2)throw new Error('Employee Master headers detect nahi hue. File mein Employee Code / Name / DOJ / DOB / PF / ESI jaise headers hone chahiye.');
     var emps=aroraRowsToEmployees(best.rows,best.headerRow);
     if(!emps.length)throw new Error('Header mil gaya, lekin employee data rows nahi mile.');
+    emApplyAgeRegistry(emps);
     var n=0,u=0;emps.forEach(function(e){var s=aroraMergeEmployee(e);if(s==='NEW')n++;else if(s==='UPDATED')u++;});
+    emApplyAgeRegistry(EM.data);
     aroraSaveMasterSnapshot();aroraRefreshMaster();
+    if(window.ATPLEmployeeMasterRealtimeEngine&&typeof window.ATPLEmployeeMasterRealtimeEngine.saveEmployees==='function'){
+      window.ATPLEmployeeMasterRealtimeEngine.saveEmployees(EM.data);
+    }
     if(window.ATPLGoogleSync&&typeof window.ATPLGoogleSync.saveEmployeeMaster==='function'){
       window.ATPLGoogleSync.saveEmployeeMaster(EM.data);
     }
@@ -18128,7 +18275,7 @@ else AInit();
 <script src="erp-mobile-shared-hardfix-v1.js?v=20261015-verified-delete-pdf-v1&cb=20261113v19"></script>
 <script src="erp-permission-guard-v1.js?v=20260921-authority1&cb=20261113v19"></script>
 <script src="hr-workplace.js?v=20261114-excel-studio3&cb=20261114v1"></script>
-<script src="mam-compliance-excel-studio.js?v=20261204-red-last"></script>
+<script src="mam-compliance-excel-studio.js?v=20261204-age-problem-v1"></script>
 <script src="hr-docs-activity-v1.js?v=20261113-drive-v2&cb=20261113v16"></script>
 <script src="hr-docs-open-fix-v2.js?v=20261113-drive-v2&cb=20261113v16"></script>
 <script src="atpl-statutory-challan-generator-v1.js?v=20260923-v1&cb=20261019v12"></script>
@@ -18153,8 +18300,8 @@ else AInit();
 <script src="compliance-calendar-v1.js?v=20260922-fullscreen3&cb=20261019v12"></script>
 <script src="erp-account-cloud-restore-v1.js?v=20260921-permission-orchestrator3&cb=20261019v12"></script>
 <script src="erp-enterprise-ui-v1.js?v=20261103-v2&cb=20261103"></script>
-<script src="employee-master-confirmed-save-v1.js?v=20261113-em-fix-v1"></script>
-<script src="atpl-employee-master-realtime-engine.js?v=20261116-v15"></script>
+<script src="employee-master-confirmed-save-v1.js?v=20261204-age-problem-v1"></script>
+<script src="atpl-employee-master-realtime-engine.js?v=20261204-age-problem-v1"></script>
 <script src="machine-rate-auditor-v1.js?v=20260918-card5&cb=20261019v12"></script><script src="card-total-auditor-v1.js?v=20261202-v1"></script><script src="mam-erp-reconcile-v1.js?v=20261204-v38"></script>
 <script src="bank-account-verifier-loader-v1.js?v=20260919-lazy-fast10&cb=20261019v12"></script>
 <script src="bank-account-verifier-v4-persistence.js?v=20260919-lazy-fast10&cb=20261019v12"></script>

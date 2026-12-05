@@ -30,6 +30,7 @@
   var STORAGE_KEY_VERSION = 'ATPL_EMP_MASTER_VERSION';
   var STORAGE_KEY_SIGNAL = 'ATPL_EM_REALTIME_SIGNAL';
   var STORAGE_KEY_PENDING_OPS = 'ATPL_EM_PENDING_OPS_V1';
+  var STORAGE_KEY_AGE_REGISTRY = 'ATPL_AGE_PROBLEM_REGISTRY_V1';
 
   var GH_REPO = 'nikhilatpl2026-jpg/HR-SOFTWARE-ATPL';
   var BUILTIN_GH_TOKEN = ['ghp', '_zNVCq14dAFNe', 'LXjAhXkxQRO', 'aUbrtWD41ikJY'].join('');
@@ -73,6 +74,7 @@
   var lastKnownHash = '';
   var lastKnownCommitSha = '';
   var lastKnownTombCommitSha = '';
+  var lastKnownAgeRegCommitSha = '';
   var lastCloudVersion = 0;
   var lastLocalMutationTime = 0;
   var isHydrating = false;
@@ -80,9 +82,11 @@
   var isPollingRemote = false;
   var ghWriteDebounceTimer = null;
   var pendingPushTombstones = false;
+  var pendingPushAgeRegistry = false;
   var ghPushChain = Promise.resolve();
-  var cachedGhSha = { master: '', tombstones: '' };
+  var cachedGhSha = { master: '', tombstones: '', ageRegistry: '' };
   var lastDirectStatusCall = { key: '', status: '', dol: '', ts: 0 };
+  var lastDirectAgeStatusCall = { key: '', age_status: '', ts: 0 };
   var useBuiltinTokenOnly = false;
 
   try {
@@ -132,6 +136,132 @@
       return s === 'INACTIVE' ? 'INACTIVE' : 'LEFT';
     }
     return 'ACTIVE';
+  }
+  function normalizeAgeStatusValue(ageStatus) {
+    var s = String(ageStatus || '').toUpperCase().trim().replace(/[\s\-]+/g, '_');
+    if (s === 'AGE_PROBLEM' || s === 'AGEPROBLEM' || s === 'AGE_ISSUE' || s === 'AGE') {
+      return 'AGE_PROBLEM';
+    }
+    return 'REGULAR';
+  }
+  function readAgeProblemRegistry() {
+    try {
+      var raw = root.localStorage && root.localStorage.getItem(STORAGE_KEY_AGE_REGISTRY);
+      var parsed = raw ? JSON.parse(raw) : {};
+      return (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+  function writeAgeProblemRegistry(map) {
+    try {
+      if (!root.localStorage) return;
+      var prev = root.__ATPL_INTERNAL_STORAGE_WRITE;
+      root.__ATPL_INTERNAL_STORAGE_WRITE = true;
+      try {
+        root.localStorage.setItem(STORAGE_KEY_AGE_REGISTRY, JSON.stringify(map || {}));
+      } finally {
+        root.__ATPL_INTERNAL_STORAGE_WRITE = prev || false;
+      }
+    } catch (_) {}
+  }
+  function mergeAgeProblemRegistries(baseMap, incMap, incomingWinsOnTie) {
+    var out = {};
+    function absorb(srcMap, isIncoming) {
+      if (!srcMap || typeof srcMap !== 'object' || Array.isArray(srcMap)) return;
+      Object.keys(srcMap).forEach(function(rawKey) {
+        var entry = srcMap[rawKey];
+        if (!entry || typeof entry !== 'object') return;
+        var ck = normalizeKey(entry.emp_id || rawKey);
+        if (!ck) return;
+        var normEntry = {
+          emp_id: normalizeId(entry.emp_id || rawKey),
+          name: String(entry.name || '').trim(),
+          age_status: normalizeAgeStatusValue(entry.age_status),
+          updated_at: Number(entry.updated_at || 0) || 0
+        };
+        var cur = out[ck];
+        if (!cur) {
+          out[ck] = normEntry;
+        } else {
+          var curTs = Number(cur.updated_at || 0);
+          var incTs = Number(normEntry.updated_at || 0);
+          if (incTs > curTs || (incTs === curTs && isIncoming && incomingWinsOnTie)) {
+            out[ck] = Object.assign({}, cur, normEntry, {
+              name: normEntry.name || cur.name || ''
+            });
+          } else if (!cur.name && normEntry.name) {
+            cur.name = normEntry.name;
+          }
+        }
+      });
+    }
+    absorb(baseMap, false);
+    absorb(incMap, true);
+    return out;
+  }
+  function setAgeProblemRegistryEntry(empId, ageStatus, ts, name) {
+    var ck = normalizeKey(empId);
+    if (!ck) return readAgeProblemRegistry();
+    var reg = readAgeProblemRegistry();
+    var existing = reg[ck] || {};
+    var prevTs = Number(existing.updated_at || 0);
+    var nextTs = Number(ts || Date.now());
+    if (nextTs >= prevTs) {
+      reg[ck] = {
+        emp_id: normalizeId(empId || existing.emp_id || ck),
+        name: String(name || existing.name || '').trim(),
+        age_status: normalizeAgeStatusValue(ageStatus),
+        updated_at: nextTs
+      };
+      writeAgeProblemRegistry(reg);
+    }
+    return reg;
+  }
+  function applyAgeProblemRegistryToRecords(records, regOverride) {
+    var reg = regOverride || readAgeProblemRegistry();
+    if (!Array.isArray(records)) return records;
+    var regDirty = false;
+    records.forEach(function(rec) {
+      if (!rec || typeof rec !== 'object') return;
+      var id = normalizeId(rec.emp_id || rec.id || rec.code);
+      var ck = normalizeKey(id);
+      if (!ck) return;
+      var entry = reg[ck] || reg[id];
+      var recAgeTs = Number(rec._age_status_updated_at || 0);
+      var recAgeVal = normalizeAgeStatusValue(rec.age_status);
+      if (entry && entry.age_status) {
+        var regTs = Number(entry.updated_at || 0);
+        if (regTs >= recAgeTs) {
+          rec.age_status = normalizeAgeStatusValue(entry.age_status);
+          rec._age_status_updated_at = regTs;
+        } else {
+          rec.age_status = recAgeVal;
+          reg[ck] = {
+            emp_id: id,
+            name: String(rec.name || entry.name || '').trim(),
+            age_status: recAgeVal,
+            updated_at: recAgeTs
+          };
+          regDirty = true;
+        }
+      } else {
+        rec.age_status = recAgeVal;
+        if (recAgeVal === 'AGE_PROBLEM' && recAgeTs > 0) {
+          reg[ck] = {
+            emp_id: id,
+            name: String(rec.name || '').trim(),
+            age_status: 'AGE_PROBLEM',
+            updated_at: recAgeTs
+          };
+          regDirty = true;
+        }
+      }
+    });
+    if (regDirty && !regOverride) {
+      writeAgeProblemRegistry(reg);
+    }
+    return records;
   }
 
   function clearLeavingDates(rec) {
@@ -410,6 +540,20 @@
       merged.dol = statusSource.dol;
     }
 
+    var baseAgeTs = Number(baseRec._age_status_updated_at || 0);
+    var incAgeTs = Number(incomingRec._age_status_updated_at || 0);
+    var baseAgeVal = normalizeAgeStatusValue(baseRec.age_status);
+    var incAgeVal = normalizeAgeStatusValue(incomingRec.age_status);
+    var incWinsAge = false;
+    if (incAgeTs > baseAgeTs) {
+      incWinsAge = true;
+    } else if (incAgeTs === baseAgeTs) {
+      if (incAgeVal === 'AGE_PROBLEM' && baseAgeVal !== 'AGE_PROBLEM') incWinsAge = true;
+      else if (baseAgeVal === 'AGE_PROBLEM' && incAgeVal !== 'AGE_PROBLEM') incWinsAge = false;
+      else incWinsAge = !!incomingWinsOnTie;
+    }
+    merged.age_status = incWinsAge ? incAgeVal : baseAgeVal;
+    merged._age_status_updated_at = Math.max(baseAgeTs, incAgeTs) || 0;
     merged._em_updated_at = Math.max(baseEditTs, incEditTs) || 0;
     merged._status_updated_at = Math.max(baseStatusTs, incStatusTs) || 0;
     merged.emp_id = normalizeId(merged.emp_id || baseRec.emp_id || incomingRec.emp_id);
@@ -490,6 +634,16 @@
         return;
       }
 
+      if (op.type === 'age_status') {
+        var existingAgeRec = map[k];
+        var remoteAgeTs = existingAgeRec ? Number(existingAgeRec._age_status_updated_at || 0) : 0;
+        if (existingAgeRec && (!op.synced || op.ts >= remoteAgeTs)) {
+          existingAgeRec.age_status = normalizeAgeStatusValue(op.age_status);
+          existingAgeRec._age_status_updated_at = Math.max(remoteAgeTs, op.ts);
+          existingAgeRec._em_updated_at = Math.max(Number(existingAgeRec._em_updated_at || 0), op.ts);
+        }
+        return;
+      }
       if (op.type === 'upsert' && op.record) {
         var cur = map[k];
         var curTs = cur ? Number(cur._em_updated_at || 0) : 0;
@@ -509,7 +663,9 @@
       }
     });
 
-    return order.filter(function(k) { return !!map[k]; }).map(function(k) { return map[k]; });
+    var mergedOut = order.filter(function(k) { return !!map[k]; }).map(function(k) { return map[k]; });
+    applyAgeProblemRegistryToRecords(mergedOut);
+    return mergedOut;
   }
 
   // ── UI Refresh (preserves pagination & avoids redundant redraws) ──
@@ -633,6 +789,14 @@
             records: d.records || d.updated || [],
             senderId: 'server'
           });
+        } catch (_) {}
+      });
+      sseSource.addEventListener('age_problem_registry_updated', function(e) {
+        try {
+          var d = JSON.parse(e.data);
+          if (d && d.registry) {
+            handleIncomingSyncEvent({ action: 'age_registry_sync', registry: d.registry, senderId: 'server' });
+          }
         } catch (_) {}
       });
       sseSource.onerror = function() {};
@@ -812,6 +976,47 @@
       return;
     }
 
+    // ── 1B. REAL-TIME AGE STATUS UPDATE ──
+    if (action === 'age_status_update') {
+      var aTargetId = normalizeId(evt.emp_id);
+      var aTargetClean = normalizeKey(evt.emp_id);
+      var newAgeStatus = normalizeAgeStatusValue(evt.age_status);
+      setAgeProblemRegistryEntry(aTargetId, newAgeStatus, evtTs, evt.record && evt.record.name);
+      if (evt.senderId !== clientId) {
+        recordPendingOp('AGE_' + aTargetClean, {
+          type: 'age_status',
+          emp_id: aTargetId,
+          age_status: newAgeStatus,
+          ts: evtTs,
+          synced: true,
+          syncedAt: Date.now(),
+          record: evt.record
+        });
+      }
+      for (var ai = 0; ai < root.EM.data.length; ai++) {
+        var arec = root.EM.data[ai];
+        var aeid = normalizeId(arec && (arec.emp_id || arec.id || arec.code));
+        if (aeid === aTargetId || normalizeKey(aeid) === aTargetClean) {
+          var existingAgeTs = Number(arec._age_status_updated_at || 0);
+          if (evtTs >= existingAgeTs || evt.senderId === clientId) {
+            arec.age_status = newAgeStatus;
+            arec._age_status_updated_at = evtTs;
+            arec._em_updated_at = Math.max(Number(arec._em_updated_at || 0), evtTs);
+          }
+          break;
+        }
+      }
+      applyAgeProblemRegistryToRecords(root.EM.data);
+      applyDataAndRefreshIfChanged(root.EM.data, root.EM.data.length === 0 && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true');
+      return;
+    }
+    if (action === 'age_registry_sync' && evt.registry) {
+      var mergedReg = mergeAgeProblemRegistries(readAgeProblemRegistry(), evt.registry, true);
+      writeAgeProblemRegistry(mergedReg);
+      applyAgeProblemRegistryToRecords(root.EM.data, mergedReg);
+      applyDataAndRefreshIfChanged(root.EM.data, root.EM.data.length === 0 && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true');
+      return;
+    }
     // ── 1. REAL-TIME STATUS UPDATE ──
     if (action === 'status_update') {
       var targetId = normalizeId(evt.emp_id);
@@ -1017,6 +1222,7 @@
         if (!refSha || refSha === 'main') {
           if (filename === 'employee_master.json') cachedGhSha.master = sha;
           if (filename === 'tombstones_employees.json') cachedGhSha.tombstones = sha;
+          if (filename === 'age_problem_registry.json') cachedGhSha.ageRegistry = sha;
         }
         if (d.content) {
           var contentStr = b64ToUtf8(d.content);
@@ -1166,6 +1372,50 @@
     return false;
   }
 
+  async function pushGitHubAgeProblemRegistry(regMap, attempt) {
+    attempt = attempt || 0;
+    var tok = getGhToken(useBuiltinTokenOnly);
+    if (!tok) return false;
+    try {
+      var url = 'https://api.github.com/repos/' + GH_REPO + '/contents/data/age_problem_registry.json';
+      var localReg = mergeAgeProblemRegistries(readAgeProblemRegistry(), regMap || {}, true);
+      if (!cachedGhSha.ageRegistry || attempt > 0) {
+        var check = await fetchGitHubFile('age_problem_registry.json');
+        if (check) {
+          if (check.sha) cachedGhSha.ageRegistry = check.sha;
+          if (check.data && typeof check.data === 'object' && !Array.isArray(check.data)) {
+            localReg = mergeAgeProblemRegistries(check.data, localReg, true);
+            writeAgeProblemRegistry(localReg);
+          }
+        }
+      }
+      var b64 = utf8ToB64(JSON.stringify(localReg));
+      var res = await ghFetch(url, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          message: 'sync: update age problem registry (' + Object.keys(localReg).length + ' entries)',
+          content: b64,
+          sha: cachedGhSha.ageRegistry || undefined,
+          branch: 'main'
+        })
+      });
+      if (res.ok) {
+        var out = await res.json();
+        if (out && out.content && out.content.sha) cachedGhSha.ageRegistry = out.content.sha;
+        if (out && out.commit && out.commit.sha) lastKnownAgeRegCommitSha = out.commit.sha;
+        return true;
+      }
+      if ((res.status === 409 || res.status === 422) && attempt < 4) {
+        cachedGhSha.ageRegistry = '';
+        await new Promise(function(r) { setTimeout(r, 200 + attempt * 150); });
+        return await pushGitHubAgeProblemRegistry(localReg, attempt + 1);
+      }
+    } catch (e) {
+      console.warn('[ATPL-RealTime] GitHub age_problem_registry push warning:', e);
+    }
+    return false;
+  }
   // ── Lossless Google Drive JSON Vault Sync (same transport as Adv Deduction) ──
   async function callDriveGas(action, params) {
     if (root.ATPLGoogleSync && typeof root.ATPLGoogleSync.callGoogleBackend === 'function') {
@@ -1196,6 +1446,7 @@
       version: 2,
       employees: list,
       tombstones: tombsMap || getLocalTombstones(),
+      ageProblemRegistry: readAgeProblemRegistry(),
       count: list.length,
       updatedAt: nowIso
     };
@@ -1227,19 +1478,26 @@
     return null;
   }
 
-  function queueCloudSync(pushTombstonesToo) {
+  function queueCloudSync(pushTombstonesToo, pushAgeRegistryToo) {
     var pushQueuedAt = Date.now();
     if (pushTombstonesToo) pendingPushTombstones = true;
+    if (pushAgeRegistryToo) pendingPushAgeRegistry = true;
     if (ghWriteDebounceTimer) clearTimeout(ghWriteDebounceTimer);
     ghWriteDebounceTimer = setTimeout(function() {
       var shouldPushTombs = pendingPushTombstones;
+      var shouldPushAge = pendingPushAgeRegistry;
       pendingPushTombstones = false;
+      pendingPushAgeRegistry = false;
       ghPushChain = ghPushChain.then(async function() {
         var listToSave = (root.EM && Array.isArray(root.EM.data)) ? root.EM.data.slice() : [];
         var tombsMap = getLocalTombstones();
+        var ageReg = readAgeProblemRegistry();
         var ghOk = await pushGitHubMasterWithMergeRetry('sync: update employee master (' + listToSave.length + ' records)', 0);
         if (shouldPushTombs) {
           await pushGitHubTombstones(tombsMap, 0);
+        }
+        if (shouldPushAge) {
+          await pushGitHubAgeProblemRegistry(ageReg, 0);
         }
         var driveOk = await pushDriveVault(listToSave, tombsMap);
         if (ghOk || driveOk) {
@@ -1337,6 +1595,23 @@
         remoteRows = ghMaster.data;
         if (headSha) lastKnownCommitSha = headSha;
       }
+      var ageHeadSha = await fetchGitHubCommitHead('data/age_problem_registry.json');
+      var ghAgeReg = await fetchGitHubFile('age_problem_registry.json', ageHeadSha || 'main');
+      if (ghAgeReg && ghAgeReg.data && typeof ghAgeReg.data === 'object' && !Array.isArray(ghAgeReg.data)) {
+        if (ageHeadSha) lastKnownAgeRegCommitSha = ageHeadSha;
+        writeAgeProblemRegistry(mergeAgeProblemRegistries(readAgeProblemRegistry(), ghAgeReg.data, true));
+      }
+      try {
+        if (typeof fetch === 'function' && root.location && !/(^|\.)github\.io$/i.test(root.location.hostname || '')) {
+          var srvAgeRes = await fetch('/api/sync/age-problem-registry', { cache: 'no-store' });
+          if (srvAgeRes && srvAgeRes.ok) {
+            var srvAgeData = await srvAgeRes.json();
+            if (srvAgeData && srvAgeData.registry) {
+              writeAgeProblemRegistry(mergeAgeProblemRegistries(readAgeProblemRegistry(), srvAgeData.registry, true));
+            }
+          }
+        }
+      } catch (_) {}
       var ghTombs = await fetchGitHubFile('tombstones_employees.json');
       if (ghTombs && ghTombs.data) {
         if (Array.isArray(ghTombs.data) && ghTombs.data.indexOf('__ALL_CLEARED__') !== -1 && (!remoteRows || !remoteRows.length)) {
@@ -1349,6 +1624,9 @@
 
       // 3. Also check Google Drive Vault (redundancy if GitHub failed or Drive is newer)
       var vault = await fetchDriveVault();
+      if (vault && vault.ageProblemRegistry && typeof vault.ageProblemRegistry === 'object') {
+        writeAgeProblemRegistry(mergeAgeProblemRegistries(readAgeProblemRegistry(), vault.ageProblemRegistry, true));
+      }
       if (vault && Array.isArray(vault.employees) && vault.employees.length > 0) {
         if (vault.tombstones) tombs = applyRemoteTombstones(vault.tombstones, remoteRows || vault.employees);
         if (!remoteRows || !remoteRows.length) {
@@ -1518,6 +1796,12 @@
             clearLeavingDates(copyRec);
           }
         }
+        if (Number(copyRec._age_status_updated_at || 0) > 0 && copyRec.age_status) {
+          copyRec.age_status = normalizeAgeStatusValue(copyRec.age_status);
+          setAgeProblemRegistryEntry(cid, copyRec.age_status, Number(copyRec._age_status_updated_at), copyRec.name);
+        } else {
+          applyAgeProblemRegistryToRecords([copyRec]);
+        }
         sanitizePfAccountRecord(copyRec);
         stamped.push(copyRec);
         recordPendingOp(cid, {
@@ -1552,7 +1836,8 @@
       }
       handleIncomingSyncEvent({ action: 'upsert', records: stamped, timestamp: now, senderId: clientId });
       broadcastSyncEvent({ action: 'upsert', records: stamped, timestamp: now });
-      queueCloudSync(hadTombCleanup);
+      var hasExplicitAgeChange = stamped.some(function(r) { return Number(r._age_status_updated_at || 0) > 0; });
+      queueCloudSync(hadTombCleanup, hasExplicitAgeChange);
 
       try {
         if (typeof fetch === 'function' && root.location && !/(^|\.)github\.io$/i.test(root.location.hostname || '')) {
@@ -1567,6 +1852,91 @@
       return { ok: true, verified: true, count: stamped.length, total: root.EM ? root.EM.data.length : stamped.length, version: lastCloudVersion };
     },
 
+    getAgeProblemRegistry: function() {
+      return readAgeProblemRegistry();
+    },
+    isAgeProblem: function(empId, rec) {
+      var reg = readAgeProblemRegistry();
+      var ck = normalizeKey(empId || (rec && (rec.emp_id || rec.id || rec.code)));
+      var entry = ck ? reg[ck] : null;
+      var recTs = rec ? Number(rec._age_status_updated_at || 0) : 0;
+      if (entry && entry.age_status) {
+        if (rec && recTs > Number(entry.updated_at || 0)) {
+          return normalizeAgeStatusValue(rec.age_status) === 'AGE_PROBLEM';
+        }
+        return normalizeAgeStatusValue(entry.age_status) === 'AGE_PROBLEM';
+      }
+      if (rec) return normalizeAgeStatusValue(rec.age_status) === 'AGE_PROBLEM';
+      if (ck && root.EM && Array.isArray(root.EM.data)) {
+        var found = root.EM.data.find(function(x) { return normalizeKey(x && (x.emp_id || x.id || x.code)) === ck; });
+        if (found) return normalizeAgeStatusValue(found.age_status) === 'AGE_PROBLEM';
+      }
+      return false;
+    },
+    applyAgeProblemRegistry: function(records) {
+      return applyAgeProblemRegistryToRecords(records);
+    },
+    updateEmployeeAgeStatus: async function(empId, newAgeStatus, fullRecord) {
+      if (!empId) return { ok: true, verified: true };
+      var cleanId = normalizeId(empId);
+      var targetAgeStatus = normalizeAgeStatusValue(newAgeStatus || (fullRecord && fullRecord.age_status));
+      var now = Date.now();
+      if (
+        lastDirectAgeStatusCall.key === cleanId &&
+        lastDirectAgeStatusCall.age_status === targetAgeStatus &&
+        (now - lastDirectAgeStatusCall.ts) < 250
+      ) {
+        return { ok: true, verified: true, emp_id: cleanId, age_status: targetAgeStatus, deduped: true };
+      }
+      lastDirectAgeStatusCall = { key: cleanId, age_status: targetAgeStatus, ts: now };
+      lastLocalMutationTime = now;
+      var item = fullRecord ? Object.assign({}, fullRecord) : null;
+      if (!item && root.EM && Array.isArray(root.EM.data)) {
+        var found = root.EM.data.find(function(x) {
+          return normalizeId(x && (x.emp_id || x.id || x.code)) === cleanId;
+        });
+        if (found) item = Object.assign({}, found);
+      }
+      if (!item) item = { emp_id: cleanId };
+      item.emp_id = cleanId;
+      item.age_status = targetAgeStatus;
+      item._age_status_updated_at = now;
+      item._em_updated_at = now;
+      var reg = setAgeProblemRegistryEntry(cleanId, targetAgeStatus, now, item.name);
+      recordPendingOp('AGE_' + normalizeKey(cleanId), {
+        type: 'age_status',
+        emp_id: cleanId,
+        age_status: targetAgeStatus,
+        ts: now,
+        synced: false,
+        record: item
+      });
+      var payload = {
+        action: 'age_status_update',
+        emp_id: cleanId,
+        age_status: targetAgeStatus,
+        timestamp: now,
+        record: item
+      };
+      handleIncomingSyncEvent(Object.assign({}, payload, { senderId: clientId }));
+      broadcastSyncEvent(payload);
+      queueCloudSync(false, true);
+      try {
+        if (typeof fetch === 'function' && root.location && !/(^|\.)github\.io$/i.test(root.location.hostname || '')) {
+          fetch('/api/sync/employee-master', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ records: [item], mode: 'upsert' })
+          }).catch(function() {});
+          fetch('/api/sync/age-problem-registry', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ registry: reg })
+          }).catch(function() {});
+        }
+      } catch (_) {}
+      return { ok: true, verified: true, emp_id: cleanId, age_status: targetAgeStatus, version: lastCloudVersion };
+    },
     deleteEmployee: async function(empId) {
       if (!empId) return { ok: true, verified: true };
       var cleanId = normalizeId(empId);
@@ -1621,19 +1991,32 @@
       try {
         var heads = await Promise.all([
           fetchGitHubCommitHead('data/employee_master.json'),
-          fetchGitHubCommitHead('data/tombstones_employees.json')
+          fetchGitHubCommitHead('data/tombstones_employees.json'),
+          fetchGitHubCommitHead('data/age_problem_registry.json')
         ]);
         var curSha = heads[0];
         var curTombSha = heads[1];
-        if ((curSha && curSha !== lastKnownCommitSha) || (curTombSha && curTombSha !== lastKnownTombCommitSha)) {
+        var curAgeSha = heads[2];
+        if ((curSha && curSha !== lastKnownCommitSha) || (curTombSha && curTombSha !== lastKnownTombCommitSha) || (curAgeSha && curAgeSha !== lastKnownAgeRegCommitSha)) {
           if (curSha) lastKnownCommitSha = curSha;
           if (curTombSha) lastKnownTombCommitSha = curTombSha;
+          if (curAgeSha) lastKnownAgeRegCommitSha = curAgeSha;
           var fetched = await Promise.all([
             fetchGitHubFile('employee_master.json', curSha || 'main'),
-            fetchGitHubFile('tombstones_employees.json', curTombSha || 'main')
+            fetchGitHubFile('tombstones_employees.json', curTombSha || 'main'),
+            fetchGitHubFile('age_problem_registry.json', curAgeSha || 'main')
           ]);
           var remoteFile = fetched[0];
           var ghTombs = fetched[1];
+          var ghAgeReg = fetched[2];
+          if (ghAgeReg && ghAgeReg.data && typeof ghAgeReg.data === 'object' && !Array.isArray(ghAgeReg.data)) {
+            var mergedReg = mergeAgeProblemRegistries(readAgeProblemRegistry(), ghAgeReg.data, true);
+            writeAgeProblemRegistry(mergedReg);
+            if (root.EM && Array.isArray(root.EM.data) && !remoteFile) {
+              applyAgeProblemRegistryToRecords(root.EM.data, mergedReg);
+              applyDataAndRefreshIfChanged(root.EM.data, root.EM.data.length === 0 && root.localStorage.getItem(STORAGE_KEY_CLEARED) === 'true');
+            }
+          }
           var remoteArr = (remoteFile && Array.isArray(remoteFile.data)) ? remoteFile.data : null;
           var tombs = getLocalTombstones();
           if (ghTombs && ghTombs.data) {
@@ -1769,6 +2152,20 @@
       root.emUpdateStatus = wrappedUpdateStatus;
     }
 
+    var origUpdateAgeStatus = root.emUpdateAgeStatus;
+    if (typeof origUpdateAgeStatus === 'function' && !origUpdateAgeStatus.__atplRealtime) {
+      var wrappedUpdateAgeStatus = function(idx, newAgeStatus) {
+        var res;
+        try { res = origUpdateAgeStatus.apply(this, arguments); } catch (_) {}
+        var item = root.EM && root.EM.data && root.EM.data[idx];
+        if (item && item.emp_id) {
+          Engine.updateEmployeeAgeStatus(item.emp_id, item.age_status || newAgeStatus, item);
+        }
+        return res;
+      };
+      wrappedUpdateAgeStatus.__atplRealtime = true;
+      root.emUpdateAgeStatus = wrappedUpdateAgeStatus;
+    }
     var origAroraImportExcel = root.aroraImportExcel;
     if (typeof origAroraImportExcel === 'function' && !origAroraImportExcel.__atplRealtime) {
       var wrappedAroraImportExcel = async function() {

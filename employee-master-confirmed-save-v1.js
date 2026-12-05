@@ -94,9 +94,14 @@ function fieldsToEmployee(){
   });
   var statusEl = g.document.getElementById("emf_status") || (typeof g.getEmfElement === "function" ? g.getEmfElement("status") : null);
   var dolEl = g.document.getElementById("emf_dol") || (typeof g.getEmfElement === "function" ? g.getEmfElement("dol") : null);
+  var ageStatusEl = g.document.getElementById("emf_age_status") || (typeof g.getEmfElement === "function" ? g.getEmfElement("age_status") : null);
   if (statusEl && statusEl.value) {
     out.status = String(statusEl.value).trim().toUpperCase();
     out._status_updated_at = Date.now();
+  }
+  if (ageStatusEl && ageStatusEl.value) {
+    out.age_status = typeof g.emNormalizeAgeStatus === "function" ? g.emNormalizeAgeStatus(ageStatusEl.value) : String(ageStatusEl.value).trim().toUpperCase();
+    out._age_status_updated_at = Date.now();
   }
   if (dolEl) {
     var dVal = String(dolEl.value || "").trim();
@@ -141,6 +146,9 @@ async function confirmedSingleSave(){
   var edit=Number(g.EM.editIdx);
   var original=edit>=0&&g.EM.data[edit]?copy(g.EM.data[edit]):null;
   var candidate=Object.assign({},original||{},entered);
+  if(g.ATPLEmployeeMasterRealtimeEngine && typeof g.ATPLEmployeeMasterRealtimeEngine.applyAgeProblemRegistry === "function") {
+    g.ATPLEmployeeMasterRealtimeEngine.applyAgeProblemRegistry([candidate]);
+  }
   if(typeof g.atplSanitizeEmployeePfAccount==='function') g.atplSanitizeEmployeePfAccount(candidate);
   var c=cloud();
   busy=true;setButtonBusy(true);paint('saving','Saving to shared cloud…',null);
