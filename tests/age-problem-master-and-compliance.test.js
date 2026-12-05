@@ -143,7 +143,7 @@ test('Age Problem: Mam -> Compliance puts 100% into Diff and cuts 0 PF/ESIC (eve
   assert.equal(r101.manualAmount, 16500);
   assert.equal(r101.diffAmount, 16500);
   assert.equal(r101.netPayable, 0);
-  assert.equal(r101.remarks, 'off roll');
+  assert.equal(r101.remarks, 'age problem');
   assert.ok(r101.flags.some(f => /Age Problem/i.test(f)));
 
   const r102 = rows.find(r => r.empId === '102');
@@ -153,7 +153,7 @@ test('Age Problem: Mam -> Compliance puts 100% into Diff and cuts 0 PF/ESIC (eve
   assert.equal(r102.totalGross, 0);
   assert.equal(r102.diffAmount, 11200);
   assert.equal(r102.netPayable, 0);
-  assert.equal(r102.remarks, 'off roll');
+  assert.equal(r102.remarks, 'age problem');
 
   const r103 = rows.find(r => r.empId === '103');
   assert.equal(r103.ageProblem, false);
@@ -177,6 +177,7 @@ test('Age Problem: Mam -> Compliance puts 100% into Diff and cuts 0 PF/ESIC (eve
   assert.equal(Number(r101Excel[29] || 0), 16500);
   assert.equal(Number(r101Excel[30] || 0), 0);
   assert.equal(Number(r101Excel[31] || 0), 0);
+  assert.equal(String(r101Excel[37] || '').trim(), 'age problem');
 });
 
 test('Sticky Age Problem Registry survives Master clear + fresh Master re-upload without Age Problem column', async () => {
@@ -238,7 +239,7 @@ test('Sticky Age Problem Registry survives Master clear + fresh Master re-upload
   assert.equal(c201.esiEmployee, 0);
   assert.equal(c201.totalGross, 0);
   assert.equal(c201.diffAmount, 15500);
-  assert.equal(c201.remarks, 'off roll');
+  assert.equal(c201.remarks, 'age problem');
 
   assert.equal(c202.ageProblem, false);
   assert.ok(c202.pfEmployee > 0);

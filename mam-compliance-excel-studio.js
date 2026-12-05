@@ -107,6 +107,10 @@
     const n = norm(v);
     return !!n && !['na', 'n a', 'nil', 'none', '0', 'not available', '-'].includes(n);
   }
+  function isOffRollRemark(v) {
+    const n = norm(v);
+    return n === 'off roll' || n === 'age problem';
+  }
   function daysInMonth(month) {
     const m = /^(\d{4})-(\d{2})$/.exec(text(month));
     return m ? new Date(Date.UTC(+m[1], +m[2], 0)).getUTCDate() : 31;
@@ -739,7 +743,7 @@
           esiEmployee: r.esiEmployee || 0
         });
       }
-      if ((r.paidDays <= 0 || r.earnBasic <= 0 || norm(r.remarks) === 'off roll') &&
+      if ((r.paidDays <= 0 || r.earnBasic <= 0 || isOffRollRemark(r.remarks)) &&
           ((r.prevPfEmployee || 0) > 0 || (r.prevEsiEmployee || 0) > 0 || validId(r.pfNo) || validId(r.esiNo))) {
         zeroDayCurrent.push({
           empId: r.empId,
@@ -1120,7 +1124,7 @@
       row.totalDeduction = round0(row.advance);
       row.netPayable = 0;
       if (!row._remarksEdited) {
-        row.remarks = 'off roll';
+        row.remarks = 'age problem';
       }
       const aFlags = ['Age Problem (100% Diff · ₹0 PF/ESIC)'];
       if (!row.masterMatched) aFlags.push('Missing in Employee Master');
@@ -1498,8 +1502,8 @@
     const sum = k => (rows || []).reduce((acc, r) => acc + (Number(r && r[k]) || 0), 0);
     return {
       count: (rows || []).length,
-      onroll: (rows || []).filter(r => norm(r.remarks) !== 'off roll' && r.paidDays > 0).length,
-      offroll: (rows || []).filter(r => norm(r.remarks) === 'off roll' || r.paidDays === 0).length,
+      onroll: (rows || []).filter(r => !isOffRollRemark(r.remarks) && r.paidDays > 0).length,
+      offroll: (rows || []).filter(r => isOffRollRemark(r.remarks) || r.paidDays === 0).length,
       basic: round0(sum('basic')),
       hra: round0(sum('hra')),
       gross: round0(sum('gross')),
@@ -1932,7 +1936,7 @@
   function isRedOffRollRow(r) {
     if (!r) return false;
     if (r.isUncoded || text(r.empId) === 'WITHOUT CODE') return true;
-    return norm(r.remarks) === 'off roll' || (Number(r.paidDays) || 0) <= 0;
+    return isOffRollRemark(r.remarks) || (Number(r.paidDays) || 0) <= 0;
   }
 
   function sortRedRowsToBottom(rows) {
@@ -2694,7 +2698,7 @@
     { key: 'pfEmployer', label: 'PF @13%', col: 'AJ', width: 88, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'pfEmployer', formula: (r, s) => `=ROUND(PFWage * ${(s.pfEmployerRate * 100).toFixed(2)}%, 0)` },
     { key: 'esiEmployer', label: 'ESI @3.25%', col: 'AK', width: 90, align: 'right', money: true, numeric: true, optional: true, sortable: true, totalKey: 'esiEmployer', formula: (r, s) => `=ROUND(ESIWage * ${(s.esiEmployerRate * 100).toFixed(2)}%, 0)` },
     { key: 'paymentHold', label: 'Hold', col: 'Hold', width: 56, edit: 'checkbox', align: 'center', optional: true, sortable: true },
-    { key: 'remarks', label: 'Remarks', col: 'AL', width: 104, edit: 'select', options: ['onroll', 'off roll'], sortable: true },
+    { key: 'remarks', label: 'Remarks', col: 'AL', width: 104, edit: 'select', options: ['onroll', 'off roll', 'age problem'], sortable: true },
     { key: '_delete', label: 'Action', col: '', width: 74, align: 'center' }
   ];
 
@@ -2787,7 +2791,7 @@
         r.ageStatus = nextAgeProb ? 'AGE_PROBLEM' : 'REGULAR';
       }
       if (!isUnc && nextAgeProb) {
-        if (r.pfMode !== 'NONE' || r.esiMode !== 'NONE' || (Number(r.pfEmployee) || 0) > 0 || (Number(r.esiEmployee) || 0) > 0 || (Number(r.paidDays) || 0) > 0 || (Number(r.totalGross) || 0) > 0) {
+        if (r.pfMode !== 'NONE' || r.esiMode !== 'NONE' || (Number(r.pfEmployee) || 0) > 0 || (Number(r.esiEmployee) || 0) > 0 || (Number(r.paidDays) || 0) > 0 || (Number(r.totalGross) || 0) > 0 || (!r._remarksEdited && norm(r.remarks) !== 'age problem')) {
           r.pfMode = 'NONE';
           r.esiMode = 'NONE';
           statChanged = true;
@@ -2807,6 +2811,7 @@
         if (!hasEsi && (Number(r.esiEmployee) || 0) > 0) statChanged = true;
         if (hasPf && (Number(r.paidDays) || 0) > 0 && (Number(r.earnBasic) || 0) > 0 && (Number(r.gross) || 0) > 0 && (Number(r.pfEmployee) || 0) === 0 && r.pfMode !== 'NONE') statChanged = true;
         if (hasEsi && (Number(r.paidDays) || 0) > 0 && (Number(r.earnBasic) || 0) > 0 && (Number(r.gross) || 0) > 0 && (Number(r.esiEmployee) || 0) === 0 && r.esiMode !== 'NONE') statChanged = true;
+        if (!r._remarksEdited && norm(r.remarks) === 'age problem') statChanged = true;
       }
       const maxOtAllowed = maxRealisticOtForWorkingDays(r.workingDays, r.paidDays, s.maxOtHours);
       const needsHeal = !nextAgeProb && !r._attendanceEdited && !r._otEdited && (
@@ -3527,8 +3532,8 @@
     const q = norm(state.search);
     const filtered = sh.rows.filter(r => {
       if (state.categoryFilter !== 'ALL' && text(r.category) !== state.categoryFilter) return false;
-      if (state.statusFilter === 'ONROLL' && (norm(r.remarks) === 'off roll' || r.paidDays <= 0)) return false;
-      if (state.statusFilter === 'OFFROLL' && norm(r.remarks) !== 'off roll' && r.paidDays > 0) return false;
+      if (state.statusFilter === 'ONROLL' && (isOffRollRemark(r.remarks) || r.paidDays <= 0)) return false;
+      if (state.statusFilter === 'OFFROLL' && !isOffRollRemark(r.remarks) && r.paidDays > 0) return false;
       if (state.statusFilter === 'MISSING_STAT' && (validId(r.pfNo) || validId(r.esiNo))) return false;
       if (state.statusFilter === 'DIFF_ALERT' && (r.diffAmount || 0) <= 500 && !(r.flags || []).length) return false;
       if (q) {
@@ -3774,7 +3779,7 @@
     if (holdCb && document.activeElement !== holdCb) holdCb.checked = !!row.paymentHold;
     tr.dataset.remarks = norm(row.remarks);
     tr.classList.toggle('mcs-row-hold', !!row.paymentHold);
-    tr.classList.toggle('mcs-row-off', !!row.masterMatched && (norm(row.remarks) === 'off roll' || (Number(row.paidDays) || 0) <= 0));
+    tr.classList.toggle('mcs-row-off', !!row.masterMatched && (isOffRollRemark(row.remarks) || (Number(row.paidDays) || 0) <= 0));
     const activeCell = document.activeElement && document.activeElement.closest('[data-field]');
     if (activeCell) {
       const key = activeCell.dataset.field;
@@ -4200,7 +4205,7 @@
     const rows = (sh && sh.rows) || [];
     if (scope === 'SELECTED' && state.selectedUids.size) return rows.filter(r => state.selectedUids.has(r.uid));
     if (scope === 'FILTERED') return filteredRows();
-    if (scope === 'ONROLL') return rows.filter(r => norm(r.remarks) !== 'off roll' && (Number(r.paidDays) || 0) > 0);
+    if (scope === 'ONROLL') return rows.filter(r => !isOffRollRemark(r.remarks) && (Number(r.paidDays) || 0) > 0);
     return rows;
   }
 
@@ -4918,8 +4923,9 @@
           <label class="mcs-ins-field"><span>Advance Ded.</span><input type="number" step="1" data-ins-field="advance" value="${esc(row.advance || 0)}"></label>
           <label class="mcs-ins-field"><span>Remarks</span>
             <select data-ins-field="remarks">
-              <option value="onroll"${norm(row.remarks) !== 'off roll' ? ' selected' : ''}>onroll</option>
+              <option value="onroll"${!isOffRollRemark(row.remarks) ? ' selected' : ''}>onroll</option>
               <option value="off roll"${norm(row.remarks) === 'off roll' ? ' selected' : ''}>off roll</option>
+              <option value="age problem"${norm(row.remarks) === 'age problem' ? ' selected' : ''}>age problem</option>
             </select>
           </label>
         </div>
@@ -5048,7 +5054,7 @@
     if (tbody) {
       tbody.innerHTML = pageRows.map((r, j) => {
         const absIdx = start + j;
-        const isOff = norm(r.remarks) === 'off roll' || r.paidDays <= 0;
+        const isOff = isOffRollRemark(r.remarks) || r.paidDays <= 0;
         const isMissing = !r.masterMatched;
         const isHold = !!r.paymentHold;
         const rowCls = [
@@ -6031,7 +6037,7 @@
             <option value="category">Category</option>
             <option value="designation">Designation</option>
             <option value="department">Department</option>
-            <option value="remarks">Remarks (onroll / off roll)</option>
+            <option value="remarks">Remarks (onroll / off roll / age problem)</option>
             <option value="pfMode">PF Rule</option>
             <option value="esiMode">ESIC Rule</option>
           </select>
@@ -6072,6 +6078,7 @@
               <option value="">Remarks…</option>
               <option value="onroll">onroll</option>
               <option value="off roll">off roll</option>
+              <option value="age problem">age problem</option>
             </select>
           </div>
           <div class="mcs-bulk-group">
