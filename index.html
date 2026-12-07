@@ -105,7 +105,7 @@
 </script>
 
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
 <title>ATPL HR & Payroll Software</title>
 <meta name="description" content="Centralized cross-browser synchronized HR, payroll, statutory compliance, and file management system for Arora Textiles Private Limited.">
 <meta property="og:title" content="ATPL HR & Payroll Software">
@@ -2445,6 +2445,312 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   display: none !important;
 }
 </style>
+<style id="atpl-pwa-mobile-polish-v1">
+:root {
+  --atpl-safe-top: env(safe-area-inset-top, 0px);
+  --atpl-safe-bottom: env(safe-area-inset-bottom, 0px);
+  --atpl-hdr-h: 52px;
+}
+
+@media (max-width: 768px) {
+  html, body {
+    height: 100dvh !important;
+    min-height: 100dvh !important;
+    overflow-x: hidden !important;
+    overscroll-behavior-y: contain !important;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  button, a, .vitem, .vnav-cat, .qc, .hr-doc-stat, .hr-cat-chip {
+    touch-action: manipulation;
+  }
+
+  /* Standalone / Notch-safe Header */
+  .header {
+    height: auto !important;
+    min-height: calc(var(--atpl-hdr-h) + var(--atpl-safe-top)) !important;
+    padding: var(--atpl-safe-top) 8px 0 8px !important;
+    gap: 5px !important;
+    flex-wrap: nowrap !important;
+  }
+  .header > div:nth-child(3) {
+    min-width: 0;
+    flex-shrink: 1;
+  }
+  .header .logo-name {
+    font-size: 13px !important;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .header-nav-toggles {
+    margin-left: 2px !important;
+    gap: 4px !important;
+    flex-shrink: 0 !important;
+  }
+  #btnToggleNav {
+    display: none !important;
+  }
+  #btnToggleFiles {
+    padding: 5px 8px !important;
+    font-size: 11px !important;
+    height: 30px !important;
+    gap: 4px !important;
+  }
+  .header-right {
+    gap: 4px !important;
+    min-width: 0 !important;
+  }
+  .header-right button,
+  #uaLogoutBtn {
+    height: 30px !important;
+    padding: 4px 8px !important;
+    font-size: 10.5px !important;
+    border-radius: 8px !important;
+    white-space: nowrap !important;
+  }
+  #uaWho {
+    max-width: 72px !important;
+    overflow: hidden !important;
+    text-overflow: ellipsis !important;
+    white-space: nowrap !important;
+    font-size: 10px !important;
+    padding: 4px 6px !important;
+  }
+
+  #mainLayout {
+    height: calc(100dvh - var(--atpl-hdr-h) - var(--atpl-safe-top)) !important;
+    padding-bottom: 0 !important;
+  }
+  .layout {
+    padding-bottom: 0 !important;
+  }
+  .content, .page.active {
+    padding-bottom: max(16px, var(--atpl-safe-bottom)) !important;
+  }
+
+  /* Mobile Nav Drawer — overrides .nav-hidden and desktop 248px/190px width */
+  #vnav {
+    position: fixed !important;
+    top: 0 !important;
+    bottom: 0 !important;
+    left: -105% !important;
+    width: 82vw !important;
+    max-width: 320px !important;
+    min-width: 0 !important;
+    padding-top: var(--atpl-safe-top) !important;
+    padding-bottom: max(20px, var(--atpl-safe-bottom)) !important;
+    z-index: 999999 !important;
+    background: #FFFFFF !important;
+    box-shadow: 6px 0 30px rgba(15, 23, 42, 0.32) !important;
+    transition: left 0.26s cubic-bezier(0.16, 1, 0.3, 1), opacity 0.2s ease !important;
+  }
+  #vnav.nav-hidden:not(.open-mobile) {
+    left: -105% !important;
+    width: 82vw !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+  #vnav.open-mobile,
+  #vnav.nav-hidden.open-mobile {
+    left: 0 !important;
+    width: 82vw !important;
+    max-width: 320px !important;
+    min-width: 240px !important;
+    opacity: 1 !important;
+    pointer-events: auto !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+  }
+  #vnav .vitem {
+    min-height: 40px !important;
+    font-size: 13px !important;
+    padding: 9px 12px !important;
+  }
+  #vnavSearchInput {
+    font-size: 16px !important;
+    padding: 8px 10px !important;
+  }
+
+  /* Mobile Files & Sheets Slide-Over Drawer */
+  body.files-collapsed .layout > .sidebar {
+    display: none !important;
+  }
+  body:not(.files-collapsed) .layout > .sidebar {
+    display: flex !important;
+    position: fixed !important;
+    top: calc(var(--atpl-hdr-h) + var(--atpl-safe-top)) !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    width: min(88vw, 340px) !important;
+    max-width: 92vw !important;
+    z-index: 999995 !important;
+    background: #FFFFFF !important;
+    border-left: 1px solid #cbd5e1 !important;
+    box-shadow: -8px 0 30px rgba(15, 23, 42, 0.35) !important;
+    overflow-y: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    padding-bottom: max(20px, var(--atpl-safe-bottom)) !important;
+  }
+
+  /* Prevent iOS/Android Chrome auto-zoom on input focus */
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  /* Full-screen fixed pages respect safe area */
+  #page-empmaster.active,
+  #page-hrdocs.active {
+    top: calc(var(--atpl-hdr-h) + var(--atpl-safe-top)) !important;
+    height: calc(100dvh - var(--atpl-hdr-h) - var(--atpl-safe-top)) !important;
+    padding-bottom: var(--atpl-safe-bottom) !important;
+  }
+  #page-empdashboard.active {
+    padding-top: var(--atpl-safe-top) !important;
+    padding-bottom: var(--atpl-safe-bottom) !important;
+    height: 100dvh !important;
+  }
+
+  /* Page: All Files */
+  #page-files .page-top > div:last-child {
+    min-width: 0 !important;
+    width: 100% !important;
+  }
+  #page-files #allFilesYearFilter,
+  #page-files #allFilesSortMode,
+  #page-files #allFilesSearchInput {
+    width: 100% !important;
+    min-width: 0 !important;
+    flex: 1 1 100% !important;
+  }
+  #page-files #allFilesSearchInput {
+    padding-right: 34px !important;
+  }
+  #page-files .page-top > div:last-child > div[style*="position:relative"] {
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+
+  /* Page: Employee Master */
+  #page-empmaster #emSearch {
+    min-width: 0 !important;
+  }
+  #page-empmaster > div:nth-child(2) {
+    padding: 8px 10px !important;
+    gap: 6px !important;
+  }
+  #page-empmaster > div:nth-child(2) > div:first-child {
+    flex: 1 1 100% !important;
+    min-width: 0 !important;
+  }
+  #emStatusToggleGroup {
+    width: 100% !important;
+    justify-content: space-between !important;
+  }
+  #emStatusToggleGroup button {
+    flex: 1 1 0 !important;
+    justify-content: center !important;
+    padding: 6px 6px !important;
+  }
+  #emDeptFilter, #emPFFilter, #emRowsPerPage {
+    flex: 1 1 calc(50% - 4px) !important;
+    min-width: 0 !important;
+  }
+
+  /* Page: Monthly Status & Pay Slip */
+  #page-monthlystatus, #page-payslip {
+    padding: 8px 10px max(20px, var(--atpl-safe-bottom)) !important;
+  }
+  .msr-card, .psg-card {
+    padding: 10px 12px !important;
+  }
+  .msr-toolbar, .psg-toolbar {
+    gap: 6px !important;
+  }
+  .msr-toolbar > *, .psg-toolbar > * {
+    max-width: 100% !important;
+  }
+  #psgErpFileSelect, #msrErpFileSelect {
+    min-width: 0 !important;
+    max-width: 100% !important;
+    width: 100% !important;
+    flex: 1 1 100% !important;
+  }
+  .msr-grid-4, .psg-grid-5, .psg-grid-4 {
+    grid-template-columns: 1fr !important;
+  }
+
+  /* Dynamic Module Pages (Advance, Salary Payout, ECR Portal, Letters, Party Audit) */
+  #page-advance, #page-salarypayout {
+    padding: 8px 10px max(20px, var(--atpl-safe-bottom)) !important;
+  }
+  #page-advance [style*="grid-template-columns"],
+  #page-salarypayout [style*="grid-template-columns"],
+  #page-ecrportal [style*="grid-template-columns"],
+  #page-letter [style*="grid-template-columns"],
+  #page-partyaudit [style*="grid-template-columns"] {
+    grid-template-columns: 1fr !important;
+  }
+  #page-advance input,
+  #page-advance select,
+  #page-salarypayout input,
+  #page-salarypayout select,
+  #page-ecrportal input,
+  #page-ecrportal select,
+  #page-letter input,
+  #page-letter select,
+  #page-partyaudit input,
+  #page-partyaudit select {
+    min-width: 0 !important;
+    max-width: 100% !important;
+  }
+  #page-advance table,
+  #page-salarypayout table,
+  #page-ecrportal table,
+  #page-letter table,
+  #page-partyaudit table,
+  #page-mamsalary table,
+  #page-machineaudit table,
+  #page-cardtotalaudit table,
+  #page-mamerpcompare table {
+    display: block !important;
+    overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch !important;
+    max-width: 100% !important;
+  }
+
+  /* Deep Scan & Modals */
+  #deepScanPanel > div:nth-child(2) {
+    flex-direction: column !important;
+    overflow-y: auto !important;
+  }
+  #deepScanPanel > div:nth-child(2) > div:first-child {
+    width: 100% !important;
+    border-right: none !important;
+    border-bottom: 1px solid rgba(255,255,255,0.08) !important;
+  }
+  #emModal > div, #emDlModal > div, .hr-doc-modal-box, .file-viewer, #uaPage .uaWrap {
+    max-height: calc(100dvh - 20px - var(--atpl-safe-top) - var(--atpl-safe-bottom)) !important;
+  }
+  #uaLogin {
+    padding-top: max(12px, var(--atpl-safe-top)) !important;
+    padding-bottom: max(16px, var(--atpl-safe-bottom)) !important;
+  }
+}
+
+@media (max-width: 520px) {
+  #btnToggleFiles > span:not(#filesHeaderBadge) {
+    display: none !important;
+  }
+  #uaWho {
+    display: none !important;
+  }
+  .header .logo-name span {
+    display: none !important;
+  }
+}
+</style>
 </head>
 <body class="nav-collapsed files-collapsed">
 
@@ -2804,7 +3110,7 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
 <!-- LAYOUT -->
 <div id="mainLayout" style="display:flex;flex:1;overflow:hidden">
 
-<div id="mNavBackdrop" onclick="toggleMobileNav()"></div>
+<div id="mNavBackdrop" onclick="closeMobileDrawers()"></div>
 <!-- VERTICAL NAV inside layout -->
 <div id="vnav" class="nav-hidden" style="width:200px;flex-shrink:0;background:#0F172A;border-right:1px solid rgba(255,255,255,0.06);display:flex;flex-direction:column;overflow-y:auto;z-index:50">
   <!-- DRAWER MOBILE HEADER -->
@@ -8262,12 +8568,14 @@ function goPage(name) {
   var lp = document.getElementById('landingPage');
   if (lp) { lp.style.display = 'none'; lp.style.pointerEvents = 'none'; lp.classList.add('hidden'); }
   if (window.innerWidth <= 768) {
-    var mNav = document.getElementById('vnav');
-    var mBdrop = document.getElementById('mNavBackdrop');
-    var mBtn = document.getElementById('mNavToggleBtn');
-    if (mNav) mNav.classList.remove('open-mobile');
-    if (mBdrop) mBdrop.classList.remove('active');
-    if (mBtn) mBtn.innerHTML = '☰';
+    if (typeof window.closeMobileDrawers === 'function') {
+      window.closeMobileDrawers();
+    } else {
+      var mNav = document.getElementById('vnav');
+      var mBdrop = document.getElementById('mNavBackdrop');
+      if (mNav) mNav.classList.remove('open-mobile');
+      if (mBdrop) mBdrop.classList.remove('active');
+    }
   }
   document.querySelectorAll('.page').forEach(function(p){p.classList.remove('active');});
   var pg = document.getElementById('page-'+name);
@@ -10387,10 +10695,24 @@ window.toggleFilesPanel = function(forceState) {
     p.classList.add('sidebar-hidden');
     document.body.classList.add('files-collapsed');
     if (btn) { btn.classList.remove('active'); btn.classList.add('collapsed'); }
+    if (window.innerWidth <= 768) {
+      var navEl = document.getElementById('vnav');
+      var bdropEl = document.getElementById('mNavBackdrop');
+      if (bdropEl && (!navEl || !navEl.classList.contains('open-mobile'))) bdropEl.classList.remove('active');
+    }
   } else {
     p.classList.remove('sidebar-hidden');
     document.body.classList.remove('files-collapsed');
     if (btn) { btn.classList.add('active'); btn.classList.remove('collapsed'); }
+    if (window.innerWidth <= 768) {
+      var navEl2 = document.getElementById('vnav');
+      var bdropEl2 = document.getElementById('mNavBackdrop');
+      if (navEl2) {
+        navEl2.classList.remove('open-mobile');
+        navEl2.classList.add('nav-hidden');
+      }
+      if (bdropEl2) bdropEl2.classList.add('active');
+    }
   }
   try { localStorage.setItem('ATPL_FILES_HIDDEN', ATPL_FILES_HIDDEN ? '1' : '0'); } catch(_) {}
   updateToggleBadges();
@@ -15682,7 +16004,10 @@ function hrDocToggleWindow(){
 @media(max-width:920px){
   #page-hrdocs #hrDocStats{grid-template-columns:repeat(2,minmax(0,1fr))!important;padding:10px 14px!important}
   #page-hrdocs .page-top,#page-hrdocs #hrDocFilterBar,#page-hrdocs .hr-cat-bar,#page-hrdocs #hrDocResults{padding-left:14px!important;padding-right:14px!important}
-  #page-hrdocs .hr-doc-card,#page-hrdocs .hr-doc-row{min-width:860px!important}
+  #page-hrdocs .hr-doc-card{min-width:0!important;width:100%!important}
+  #page-hrdocs .hr-doc-row{min-width:0!important;width:100%!important;grid-template-columns:1fr!important;gap:8px!important;align-items:stretch!important}
+  #page-hrdocs .hr-doc-head{display:none!important}
+  #page-hrdocs .hr-doc-actions{justify-content:flex-start!important}
 }
 @media(max-width:600px){
   #page-hrdocs .hr-doc-filter-select{max-width:none!important;flex:1 1 130px!important}
@@ -18299,7 +18624,7 @@ else AInit();
 <script src="compliance-dol-rebuild-v2.js?v=20261125-dol-accuracy-v3&cb=20261125v1"></script>
 <script src="compliance-calendar-v1.js?v=20260922-fullscreen3&cb=20261019v12"></script>
 <script src="erp-account-cloud-restore-v1.js?v=20260921-permission-orchestrator3&cb=20261019v12"></script>
-<script src="erp-enterprise-ui-v1.js?v=20261103-v2&cb=20261103"></script>
+<script src="erp-enterprise-ui-v1.js?v=20261206-mobile1&cb=20261206"></script>
 <script src="employee-master-confirmed-save-v1.js?v=20261204-age-problem-v1"></script>
 <script src="atpl-employee-master-realtime-engine.js?v=20261205-em-restore-v1"></script>
 <script src="machine-rate-auditor-v1.js?v=20260918-card5&cb=20261019v12"></script><script src="card-total-auditor-v1.js?v=20261202-v1"></script><script src="mam-erp-reconcile-v1.js?v=20261204-v38"></script>
@@ -18757,36 +19082,60 @@ window.triggerManualCrossBrowserSync = async function() {
 </script>
 
 <script>
-window.toggleMobileNav = function() {
-  var nav = document.getElementById('vnav');
-  var bdrop = document.getElementById('mNavBackdrop');
-  var btn = document.getElementById('mNavToggleBtn');
-  if (!nav) return;
-  var isOpen = nav.classList.contains('open-mobile');
-  if (isOpen) {
-    nav.classList.remove('open-mobile');
-    if (bdrop) bdrop.classList.remove('active');
-    if (btn) btn.innerHTML = '☰';
-  } else {
-    nav.classList.add('open-mobile');
-    if (bdrop) bdrop.classList.add('active');
-    if (btn) btn.innerHTML = '✕';
-  }
-};
-// Close drawer when menu item is clicked on phone
-document.addEventListener('click', function(e) {
-  if (window.innerWidth <= 768 && e.target && e.target.closest) {
-    var clickedItem = e.target.closest('.vitem') || e.target.closest('.vcat-sub a') || e.target.closest('[onclick*="goPage"]') || e.target.closest('#mNavBackdrop');
-    if (clickedItem) {
-      var nav = document.getElementById('vnav');
-      var bdrop = document.getElementById('mNavBackdrop');
-      var btn = document.getElementById('mNavToggleBtn');
-      if (nav) nav.classList.remove('open-mobile');
-      if (bdrop) bdrop.classList.remove('active');
-      if (btn) btn.innerHTML = '☰';
+(function() {
+  var HAMBURGER_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line></svg>';
+  var CLOSE_SVG = '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"></line><line x1="6" y1="6" x2="18" y2="18"></line></svg>';
+
+  window.closeMobileDrawers = function() {
+    var nav = document.getElementById('vnav');
+    var bdrop = document.getElementById('mNavBackdrop');
+    var btn = document.getElementById('mNavToggleBtn');
+    if (nav) {
+      nav.classList.remove('open-mobile');
+      if (window.innerWidth <= 768) nav.classList.add('nav-hidden');
     }
-  }
-});
+    if (document.body && !document.body.classList.contains('files-collapsed') && window.innerWidth <= 768) {
+      if (typeof window.toggleFilesPanel === 'function') window.toggleFilesPanel(true);
+    }
+    if (bdrop) bdrop.classList.remove('active');
+    if (btn) {
+      btn.innerHTML = HAMBURGER_SVG;
+      btn.setAttribute('aria-expanded', 'false');
+    }
+  };
+
+  window.toggleMobileNav = function() {
+    var nav = document.getElementById('vnav');
+    var bdrop = document.getElementById('mNavBackdrop');
+    var btn = document.getElementById('mNavToggleBtn');
+    if (!nav) return;
+    var isOpen = nav.classList.contains('open-mobile');
+    if (isOpen) {
+      window.closeMobileDrawers();
+    } else {
+      if (document.body && !document.body.classList.contains('files-collapsed') && typeof window.toggleFilesPanel === 'function') {
+        window.toggleFilesPanel(true);
+      }
+      nav.classList.remove('nav-hidden');
+      nav.classList.add('open-mobile');
+      if (bdrop) bdrop.classList.add('active');
+      if (btn) {
+        btn.innerHTML = CLOSE_SVG;
+        btn.setAttribute('aria-expanded', 'true');
+      }
+    }
+  };
+
+  // Close drawers when menu item or backdrop is clicked on phone
+  document.addEventListener('click', function(e) {
+    if (window.innerWidth <= 768 && e.target && e.target.closest) {
+      var clickedItem = e.target.closest('.vitem') || e.target.closest('.vcat-sub a') || e.target.closest('#mNavBackdrop') || e.target.closest('.m-drawer-close-btn');
+      if (clickedItem) {
+        window.closeMobileDrawers();
+      }
+    }
+  });
+})();
 </script>
 
 
