@@ -1581,4 +1581,161 @@ test('Salary Payout Dashboard: Emp Points, Compliance Bank Returns & Multi-Part 
     assert.equal(ledRestored.rows.find((r) => r.empCode === '25017').effectiveBaseDiff, 3000);
     assert.equal(ledRestored.rows.find((r) => r.empCode === '111').effectiveBaseDiff, 1500);
   });
+
+  await t.test('19. Revised Diff (5L -> 7L with 5L Paid + 2L New) & Disjoint Diff (7L + 1L = 8L), Batch Bank Sheet Smart Dedup & Delete Restore', async () => {
+    const bA = createBrowser('BrowserA_5L7L1L', new Map());
+    const batRows = [
+      {
+        code: '101', name: 'Worker One', acc: '1010001', paid: 300000, style: {},
+        chk: { checked: false }, amt: { value: '' }, rem: { value: '' },
+        getAttribute(k) { return k === 'data-code' ? this.code : k === 'data-name' ? this.name : k === 'data-acc' ? this.acc : k === 'data-paid' ? String(this.paid) : ''; },
+        querySelector(sel) { return sel === '.sp-bat-chk' ? this.chk : sel === '.sp-bat-amt' ? this.amt : sel === '.sp-bat-rem' ? this.rem : null; }
+      },
+      {
+        code: '102', name: 'Worker Two', acc: '1020001', paid: 200000, style: {},
+        chk: { checked: false }, amt: { value: '' }, rem: { value: '' },
+        getAttribute(k) { return k === 'data-code' ? this.code : k === 'data-name' ? this.name : k === 'data-acc' ? this.acc : k === 'data-paid' ? String(this.paid) : ''; },
+        querySelector(sel) { return sel === '.sp-bat-chk' ? this.chk : sel === '.sp-bat-amt' ? this.amt : sel === '.sp-bat-rem' ? this.rem : null; }
+      }
+    ];
+    const uiEls = {
+      spSheetViewerBody: { innerHTML: '' },
+      spSheetViewerFoot: { innerHTML: '' },
+      spSheetViewerSearch: { value: '' },
+      spImportKindSel: { value: 'DIFF' },
+      spImportMonthInp: { value: '2026-12' },
+      spImportReplaceChk: { checked: false },
+      spImportReconcileChk: { checked: true },
+      spImportDiffAutoPayChk: { checked: false },
+      spImportPreviewBox: { innerHTML: '' },
+      spBatDedupPaidChk: { checked: true },
+      spBatSheetSummary: { textContent: '' },
+      spBatExtraTableWrap: { innerHTML: '' },
+      spBatModalTotal: { textContent: '' },
+      salaryPayoutContainer: { innerHTML: '' },
+      salPayoutModal: { innerHTML: '' }
+    };
+    const origGet = bA.mockWindow.document.getElementById;
+    bA.mockWindow.document.getElementById = (id) => uiEls[id] || origGet(id);
+    bA.mockWindow.document.querySelectorAll = (sel) => (sel === '.sp-bat-row' ? batRows : []);
+    bA.mockWindow.FileReader = class {
+      readAsText(file) { this.onload && this.onload({ target: { result: file._text } }); }
+      readAsArrayBuffer(file) { this.onload && this.onload({ target: { result: file._buf } }); }
+    };
+    vm.runInContext(payoutJs, vm.createContext(bA.mockWindow));
+    bA.mockWindow.ATPLSalaryPayout.setSelectedMonth('2026-12');
+
+    // Step 1: First Diff sheet = 5,00,000, Paid via Part 1 batch = 5,00,000
+    const sheet5L = [
+      { empCode: '101', empName: 'Worker One', accountNo: '1010001', baseDiffAmount: 300000 },
+      { empCode: '102', empName: 'Worker Two', accountNo: '1020001', baseDiffAmount: 200000 }
+    ];
+    const r5L = bA.mockWindow.ATPLSalaryPayout.bulkImportMonthSalaries('2026-12', sheet5L, 'Diff_5L.csv', 'DIFF', {
+      replaceExisting: false,
+      reconcileDelta: true
+    });
+    assert.equal(r5L.newTotal, 500000);
+    bA.mockWindow.ATPLSalaryPayout.addOrUpdateDiffBatch({
+      monthKey: '2026-12',
+      partNumber: 1,
+      title: 'Part 1 - 5L',
+      status: 'DISBURSED',
+      allocations: [
+        { empCode: '101', empName: 'Worker One', accountNo: '1010001', amount: 300000 },
+        { empCode: '102', empName: 'Worker Two', accountNo: '1020001', amount: 200000 }
+      ]
+    });
+    let led = bA.mockWindow.ATPLSalaryPayout.computeMonthLedger('2026-12');
+    assert.equal(led.diffTotal, 500000);
+    assert.equal(led.totalBatchPaid, 500000);
+    assert.equal(led.diffRemainingTotal, 0);
+
+    // Step 2: Revised sheet = 7,00,000 (Emp 101 SAME 3L, Emp 102 INCREASED 2L->3L (+1L), Emp 103 NEW 1L)
+    const sheet7L = [
+      { empCode: '101', empName: 'Worker One', accountNo: '1010001', baseDiffAmount: 300000 },
+      { empCode: '102', empName: 'Worker Two', accountNo: '1020001', baseDiffAmount: 300000 },
+      { empCode: '103', empName: 'Worker Three', accountNo: '1030001', baseDiffAmount: 100000 }
+    ];
+    const r7L = bA.mockWindow.ATPLSalaryPayout.bulkImportMonthSalaries('2026-12', sheet7L, 'Diff_7L.csv', 'DIFF', {
+      replaceExisting: false,
+      reconcileDelta: true
+    });
+    assert.equal(r7L.previousTotal, 500000);
+    assert.equal(r7L.newTotal, 700000, 'Revised 7L sheet must NEVER double-count to 12L');
+    assert.equal(r7L.netChange, 200000);
+    assert.equal(r7L.unchangedCount, 1, 'Emp 101 must be SAME');
+    assert.equal(r7L.increasedCount, 1, 'Emp 102 must be INCREASED (+1L)');
+    assert.equal(r7L.newCount, 1, 'Emp 103 must be NEW (+1L)');
+
+    led = bA.mockWindow.ATPLSalaryPayout.computeMonthLedger('2026-12');
+    assert.equal(led.diffTotal, 700000, 'Total Diff MUST be 7,00,000 (not 12,00,000)');
+    assert.equal(led.totalBatchPaid, 500000, 'Earlier 5,00,000 paid');
+    assert.equal(led.diffRemainingTotal, 200000, 'Only 2,00,000 new/remaining');
+    assert.equal(led.rows.find((r) => r.empCode === '101').diffChangeType, 'SAME');
+    assert.equal(led.rows.find((r) => r.empCode === '101').deltaDiffAmount, 0);
+    assert.equal(led.rows.find((r) => r.empCode === '102').diffChangeType, 'INCREASED');
+    assert.equal(led.rows.find((r) => r.empCode === '102').deltaDiffAmount, 100000);
+    assert.equal(led.rows.find((r) => r.empCode === '103').diffChangeType, 'NEW');
+    assert.equal(led.rows.find((r) => r.empCode === '103').deltaDiffAmount, 100000);
+
+    // Step 2b: Upload the 7,00,000 sheet into Part 2 Batch Modal -> MUST subtract 5,00,000 already paid and load ONLY 2,00,000!
+    const batch7LCsv = [
+      'Emp Code,Name of employee,Bank A/C No,AMOUNT,Remarks',
+      '101,Worker One,1010001,300000,Revised Part',
+      '102,Worker Two,1020001,300000,Revised Part',
+      '103,Worker Three,1030001,100000,New Worker'
+    ].join('\n');
+    bA.mockWindow.ATPLSalaryPayout.handleBatchBankSheetUpload({ files: [{ name: 'Part2_7L.csv', _text: batch7LCsv }] });
+    assert.equal(batRows[0].chk.checked, false, 'Emp 101 already paid 3L -> must be skipped/unchecked');
+    assert.equal(batRows[0].amt.value, '');
+    assert.equal(batRows[1].chk.checked, true, 'Emp 102 increased 2L->3L -> must load only +1L delta');
+    assert.equal(Number(batRows[1].amt.value), 100000);
+    assert.equal(batRows[1].style.background, '#f0fdf4', 'Increased row must be highlighted GREEN');
+    assert.ok(uiEls.spBatSheetSummary.textContent.includes('5,00,000') && uiEls.spBatSheetSummary.textContent.includes('2,00,000'), 'Summary must show 5L prior paid and 2L new pay');
+    uiEls.spBatPart = { value: '2' };
+    uiEls.spBatTitle = { value: 'Part 2 - 2L Delta' };
+    uiEls.spBatLot = { value: 'PART_PAYMENT' };
+    uiEls.spBatDate = { value: '2026-12-20' };
+    uiEls.spBatMode = { value: 'Bank NEFT / RTGS' };
+    uiEls.spBatSigned = { value: 'Ayush ji' };
+    uiEls.spBatStatus = { value: 'DISBURSED' };
+    uiEls.spBatLump = { value: '' };
+    uiEls.spBatUtr = { value: 'UTR-7L-2L' };
+    uiEls.spBatNotes = { value: 'Part 2 Incremental' };
+    bA.mockWindow.ATPLSalaryPayout.submitBatchModal();
+
+    led = bA.mockWindow.ATPLSalaryPayout.computeMonthLedger('2026-12');
+    assert.equal(led.totalBatchPaid, 700000, 'Total Payments MUST equal 7,00,000 (5,00,000 Part 1 + 2,00,000 Part 2)');
+    assert.equal(led.diffRemainingTotal, 0);
+    bA.mockWindow.ATPLSalaryPayout.renderUI();
+    assert.ok(uiEls.salaryPayoutContainer.innerHTML.includes('Pehle Paid') && uiEls.salaryPayoutContainer.innerHTML.includes('5,00,000') && uiEls.salaryPayoutContainer.innerHTML.includes('2,00,000'), 'Dashboard must break down 5L earlier paid + 2L new inside 7L Total Payments');
+
+    // Step 3: Disjoint Diff sheet = 1,00,000 with NO overlapping Emp Codes from 7,00,000 sheet -> MUST add (7L + 1L = 8L)!
+    const sheet1LDisjoint = [
+      { empCode: '901', empName: 'Separate Worker A', accountNo: '9010001', baseDiffAmount: 60000 },
+      { empCode: '902', empName: 'Separate Worker B', accountNo: '9020001', baseDiffAmount: 40000 }
+    ];
+    const r1L = bA.mockWindow.ATPLSalaryPayout.bulkImportMonthSalaries('2026-12', sheet1LDisjoint, 'Disjoint_1L.csv', 'DIFF', {
+      replaceExisting: false,
+      reconcileDelta: true
+    });
+    assert.equal(r1L.isDisjointAddon, true, 'Sheet with non-overlapping Emp Codes must be detected as separate add-on');
+    assert.equal(r1L.previousTotal, 700000);
+    assert.equal(r1L.newTotal, 800000, 'Disjoint 1L sheet + existing 7L sheet MUST equal 8,00,000');
+    assert.equal(r1L.netChange, 100000);
+    assert.equal(r1L.decreasedCount, 0, 'Must NOT drop any existing 7L employees');
+
+    led = bA.mockWindow.ATPLSalaryPayout.computeMonthLedger('2026-12');
+    assert.equal(led.diffTotal, 800000, 'Total Diff MUST be 8,00,000 (7,00,000 + 1,00,000)');
+    assert.equal(led.rows.find((r) => r.empCode === '101').effectiveBaseDiff, 300000);
+    assert.equal(led.rows.find((r) => r.empCode === '102').effectiveBaseDiff, 300000);
+    assert.equal(led.rows.find((r) => r.empCode === '103').effectiveBaseDiff, 100000);
+    assert.equal(led.rows.find((r) => r.empCode === '901').effectiveBaseDiff, 60000);
+    assert.equal(led.rows.find((r) => r.empCode === '902').effectiveBaseDiff, 40000);
+
+    // Deleting the disjoint 1L sheet cleanly restores 7,00,000
+    bA.mockWindow.ATPLSalaryPayout.deleteUploadedSheet(r1L.sheetId);
+    led = bA.mockWindow.ATPLSalaryPayout.computeMonthLedger('2026-12');
+    assert.equal(led.diffTotal, 700000, 'Deleting disjoint 1L sheet must restore exact 7,00,000');
+  });
 });

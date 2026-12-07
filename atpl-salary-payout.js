@@ -1813,6 +1813,8 @@
     var decreasedCount = 0;
     var newCount = 0;
     var unchangedCount = 0;
+    var matchedPriorCount = 0;
+    var matchedPriorSheetIds = {};
     var deltaAllocRows = [];
 
     (Array.isArray(rowsList) ? rowsList : []).forEach(function(item) {
@@ -1841,7 +1843,14 @@
       var priorInSheet = seenMaxByNorm[nc] !== undefined ? seenMaxByNorm[nc] : 0;
 
       // Old amount from the immediately preceding stage (previous Diff Sheet if any, else Compliance Diff)
-      var oldAmt = hasPriorExcelDiff ? prevBaseDiff : compDiffBase;
+      var wasExplicitlyDropped = !!(sal && sal.diffChangeType === 'DECREASED' && Number(sal.prevDiffAmount) > 0 && Number(sal.baseDiffAmount) === 0);
+      var oldAmt = hasPriorExcelDiff
+        ? (prevBaseDiff > 0 ? prevBaseDiff : (wasExplicitlyDropped ? 0 : compDiffBase))
+        : compDiffBase;
+      if (oldAmt > 0) {
+        matchedPriorCount++;
+        if (sal && sal.diffSourceSheetId) matchedPriorSheetIds[sal.diffSourceSheetId] = true;
+      }
       var deltaSigned = round2(rawAmt - oldAmt);
       var changeType = 'SAME';
       if (oldAmt === 0 && rawAmt > 0) {
@@ -1893,44 +1902,58 @@
       });
     });
 
-    // Identify employees present in previous sheet (prior Diff Sheet or Compliance Diff) who are absent / reduced to 0 in incoming sheet
+    // Identify employees present in previous sheet (prior Diff Sheet or Compliance Diff) who are absent / reduced to 0 in incoming sheet.
+    // Disjoint rule: If incoming sheet has ZERO overlapping Emp Codes with existing Diff data, treat all entries as separate additions (7L + 1L = 8L), NOT replacements!
     var droppedRows = [];
     var previousTotal = 0;
+    var keptUnrelatedTotal = 0;
+    var isDisjointAddon = !replaceExisting && matchedPriorCount === 0 && priorExcelDiffSheets.length > 0;
     Object.values(state.empSalaries || {}).forEach(function(sal) {
       if (!sal || sal.monthKey !== mk || state.tombstones[sal.id]) return;
       var sNc = normalizeCode(sal.empCode);
+      var salBase = replaceExisting ? 0 : round2(Number(sal.baseDiffAmount) || 0);
+      var salComp = round2(Number(sal.compDiffAmount) || 0);
+      var salWasDropped = !!(sal.diffChangeType === 'DECREASED' && Number(sal.prevDiffAmount) > 0 && Number(sal.baseDiffAmount) === 0);
       var salOld = hasPriorExcelDiff
-        ? (replaceExisting ? 0 : round2(Number(sal.baseDiffAmount) || 0))
-        : round2(Number(sal.compDiffAmount) || 0);
+        ? (salBase > 0 ? salBase : (salWasDropped ? 0 : salComp))
+        : salComp;
       previousTotal = round2(previousTotal + salOld);
       if (!usedNorms[sNc] && salOld > 0) {
-        decreasedCount++;
-        droppedRows.push({
-          empCode: sal.empCode,
-          normCode: sNc,
-          empName: sal.empName || ('Employee ' + sal.empCode),
-          dept: sal.dept || '',
-          accountNo: sal.accountNo || '',
-          ifsc: sal.ifsc || '',
-          oldAmount: salOld,
-          newAmount: 0,
-          deltaSigned: round2(-salOld),
-          changeType: 'DECREASED',
-          dropped: true
-        });
+        var belongsToMatchedLineage = !hasPriorExcelDiff || !sal.diffSourceSheetId || !!matchedPriorSheetIds[sal.diffSourceSheetId] || (salBase === 0 && salComp > 0);
+        if (!isDisjointAddon && belongsToMatchedLineage) {
+          decreasedCount++;
+          droppedRows.push({
+            empCode: sal.empCode,
+            normCode: sNc,
+            empName: sal.empName || ('Employee ' + sal.empCode),
+            dept: sal.dept || '',
+            accountNo: sal.accountNo || '',
+            ifsc: sal.ifsc || '',
+            oldAmount: salOld,
+            newAmount: 0,
+            deltaSigned: round2(-salOld),
+            changeType: 'DECREASED',
+            dropped: true
+          });
+        } else {
+          keptUnrelatedTotal = round2(keptUnrelatedTotal + salOld);
+        }
       }
     });
-    var netChange = round2(rawTotal - previousTotal);
+    var newTotal = round2(rawTotal + keptUnrelatedTotal);
+    var netChange = round2(newTotal - previousTotal);
 
     return {
       monthKey: mk,
       hasPriorExcelDiff: hasPriorExcelDiff,
+      isDisjointAddon: isDisjointAddon,
+      keptUnrelatedTotal: keptUnrelatedTotal,
       rows: planRows,
       droppedRows: droppedRows,
       deltaAllocRows: deltaAllocRows,
       totals: {
         rawTotal: rawTotal,
-        newTotal: rawTotal,
+        newTotal: newTotal,
         previousTotal: previousTotal,
         netChange: netChange,
         baselineTotal: baselineTotal,
@@ -1974,9 +1997,7 @@
         var remLabel = 'Sheet ' + remSeq + ' · ' + (remSh.fileName || remSh.title || ('Diff #' + remSeq));
         var remAt = remSh.uploadedAt || remSh.createdAt || '';
         if (remSh.reconciled && remSh.entryMode !== 'MANUAL') {
-          // A reconciled Excel Diff sheet establishes the latest employee-wise Diff target
-          recomputedByNorm = {};
-          metaByNorm = {};
+          // Update matched sheet lineage employees and zero remSh.droppedRows while preserving disjoint non-overlapping sheets
           var remRows = Array.isArray(remSh.rows) ? remSh.rows : [];
           remRows.forEach(function(rr) {
             var nc = normalizeCode(rr && (rr.normCode || rr.empCode));
@@ -2374,6 +2395,7 @@
         unchangedCount: reconcileDelta ? recPlan.totals.unchangedCount : 0,
         droppedRows: reconcileDelta ? recPlan.droppedRows : [],
         reconciled: reconcileDelta,
+        disjointAddon: reconcileDelta ? !!recPlan.isDisjointAddon : false,
         compDiffAmount: sheetCompDiffSum,
         manualAmount: sheetManualSum,
         pfTotal: sheetPfSum,
@@ -2397,6 +2419,7 @@
       sourceSheetLabel: sourceSheetLabel,
       uploadedAt: nowIso,
       reconciled: reconcileDelta,
+      isDisjointAddon: reconcileDelta && recPlan ? !!recPlan.isDisjointAddon : false,
       rawTotal: sheetDiffSum,
       previousTotal: reconcileDelta ? recPlan.totals.previousTotal : 0,
       newTotal: reconcileDelta ? recPlan.totals.newTotal : sheetDiffSum,
@@ -3681,7 +3704,7 @@
 
     // Bank Sheet Upload inside Batch Modal
     h += '      <div style="padding:10px 12px;background:#eef2ff;border:1px dashed #818cf8;border-radius:10px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px">';
-    h += '        <div><div style="font-size:11.5px;font-weight:800;color:#312e81">Is Payment Part Ki Bank Sheet Upload Karein (.xlsx / .csv)</div><div style="font-size:11px;color:#475569">Emp Code / Bank A/C, Amount aur Remarks sheet se direct is batch me add ho jayenge.</div><div id="spBatSheetSummary" style="font-size:11px;font-weight:700;color:#15803d;margin-top:3px"></div></div>';
+    h += '        <div style="flex:1;min-width:240px"><div style="font-size:11.5px;font-weight:800;color:#312e81">Is Payment Part Ki Bank Sheet Upload Karein (.xlsx / .csv)</div><div style="font-size:11px;color:#475569">Emp Code / Bank A/C, Amount aur Remarks sheet se direct is batch me add ho jayenge.</div><label style="display:flex;align-items:center;gap:5px;font-size:10.5px;font-weight:700;color:#065f46;margin-top:4px;cursor:pointer"><input type="checkbox" id="spBatDedupPaidChk" checked> Pehle Paid Batches se minus karein (Same Emp Code = sirf Badha Hua / Naya amount add hoga, double-count nahi)</label><div id="spBatSheetSummary" style="font-size:11px;font-weight:700;color:#15803d;margin-top:3px"></div></div>';
     h += '        <input type="file" id="spBatExcelInput" accept=".xlsx,.xls,.csv" onchange="ATPLSalaryPayout.handleBatchBankSheetUpload(this)" style="font-size:11px;max-width:240px">';
     h += '      </div>';
 
@@ -3713,7 +3736,8 @@
         var preChecked = !!(prevAlloc && prevAlloc.amount > 0) || (isLeftoverPreset && avail > 0 && avail <= 500);
         var preVal = (prevAlloc && prevAlloc.amount > 0) ? prevAlloc.amount : (preChecked ? avail : '');
         var preRem = (prevAlloc && prevAlloc.remarks) ? prevAlloc.remarks : '';
-        h += '              <tr class="sp-bat-row" data-code="' + esc(r.empCode) + '" data-name="' + esc(r.empName) + '" data-acc="' + esc(r.accountNo || '') + '" data-avail="' + avail + '" data-diff-avail="' + diffOnlyAvail + '" style="border-bottom:1px solid #f1f5f9">';
+        var priorOtherPaid = round2(Math.max(0, (r.diffPaid || 0) - (prevAlloc ? prevAlloc.amount : 0)));
+        h += '              <tr class="sp-bat-row" data-code="' + esc(r.empCode) + '" data-name="' + esc(r.empName) + '" data-acc="' + esc(r.accountNo || '') + '" data-avail="' + avail + '" data-diff-avail="' + diffOnlyAvail + '" data-paid="' + priorOtherPaid + '" style="border-bottom:1px solid #f1f5f9">';
         h += '                <td style="padding:6px 10px"><input type="checkbox" class="sp-bat-chk"' + (preChecked ? ' checked' : '') + ' onchange="ATPLSalaryPayout.onBatchRowToggle(this)"></td>';
         h += '                <td style="padding:6px 10px;font-family:monospace;font-weight:700;color:#312e81">' + esc(r.empCode) + '</td>';
         h += '                <td style="padding:6px 10px">' + esc(r.empName) + (r.dept ? (' <span style="color:#64748b;font-size:10.5px">· ' + esc(r.dept) + '</span>') : '') + '</td>';
@@ -3765,10 +3789,11 @@
     h += '<div style="border-top:1px solid #fde68a;max-height:220px;overflow-y:auto"><table style="width:100%;border-collapse:collapse;font-size:11.5px;background:#fefce8">';
     h += '<thead><tr style="border-bottom:1px solid #fde68a;color:#854d0e;font-size:10px;text-align:left"><th style="padding:6px 10px">Emp Code</th><th style="padding:6px 10px">Name</th><th style="padding:6px 10px;text-align:right">Amount (₹)</th><th style="padding:6px 10px">Remarks</th><th style="padding:6px 10px;text-align:center">Remove</th></tr></thead><tbody>';
     extras.forEach(function(ex, idx) {
-      h += '<tr style="border-bottom:1px solid #fef08a">';
-      h += '<td style="padding:5px 10px;font-family:monospace;font-weight:700;color:#312e81">' + esc(ex.empCode) + '</td>';
-      h += '<td style="padding:5px 10px">' + esc(ex.empName) + '</td>';
-      h += '<td style="padding:5px 10px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700">' + formatINR(ex.amount) + '</td>';
+      var exStyle = ex._deltaHighlight ? 'border-bottom:1px solid #bbf7d0;background:#f0fdf4' : 'border-bottom:1px solid #fef08a';
+      h += '<tr style="' + exStyle + '">';
+      h += '<td style="padding:5px 10px;font-family:monospace;font-weight:700;color:#312e81">' + esc(ex.empCode) + (ex._deltaHighlight ? ' <span style="font-size:9.5px;background:#dcfce7;color:#15803d;padding:1px 4px;border-radius:3px">' + (ex.priorPaid > 0 ? '+Δ' : 'NEW') + '</span>' : '') + '</td>';
+      h += '<td style="padding:5px 10px">' + esc(ex.empName) + (ex.priorPaid > 0 ? ('<div style="font-size:9.5px;color:#64748b">Sheet ' + formatINR(ex.rawSheetAmount || ex.amount) + ' − Pehle Paid ' + formatINR(ex.priorPaid) + '</div>') : '') + '</td>';
+      h += '<td style="padding:5px 10px;text-align:right;font-variant-numeric:tabular-nums;font-weight:700;color:' + (ex._deltaHighlight ? '#15803d' : '#0f172a') + '">' + formatINR(ex.amount) + '</td>';
       h += '<td style="padding:5px 10px;color:#475569">' + esc(ex.remarks || '—') + '</td>';
       h += '<td style="padding:5px 10px;text-align:center"><button type="button" onclick="ATPLSalaryPayout.removeExtraBatchRow(' + idx + ')" style="border:none;background:transparent;color:#dc2626;font-weight:800;cursor:pointer">✕</button></td>';
       h += '</tr>';
@@ -3797,8 +3822,34 @@
         if (window.showToast) window.showToast('⚠️ Sheet me Emp Code/Account aur Amount column nahi mila.');
         return;
       }
+      var dedupChk = document.getElementById('spBatDedupPaidChk');
+      var dedupPaid = dedupChk ? !!dedupChk.checked : true;
+      var mkBat = state.selectedMonth;
+      var idIdx = buildMonthIdentityIndex(mkBat);
+      var priorPaidByNorm = {};
+      var priorPaidByAcc = {};
+      var priorPaidByName = {};
+      getMonthBatches(mkBat).forEach(function(b) {
+        if (!b || b.status === 'CANCELLED' || b.status === 'PLANNED' || b.id === state.editingBatchId) return;
+        (Array.isArray(b.allocations) ? b.allocations : []).forEach(function(al) {
+          var anc = normalizeCode(al && al.empCode);
+          var aa = round2(Number(al && al.amount) || 0);
+          if (anc && aa > 0) {
+            priorPaidByNorm[anc] = round2((priorPaidByNorm[anc] || 0) + aa);
+            var ca = normalizeAccountNo(al && al.accountNo);
+            if (ca) priorPaidByAcc[ca] = round2((priorPaidByAcc[ca] || 0) + aa);
+            var pn = normalizePersonName(al && al.empName);
+            if (pn && !/^employee\s+/.test(pn)) priorPaidByName[pn] = round2((priorPaidByName[pn] || 0) + aa);
+          }
+        });
+      });
+
       var matchedInTable = 0;
       var sheetTotalAmt = 0;
+      var priorDeductedTotal = 0;
+      var netPayLoaded = 0;
+      var changedOrNewCount = 0;
+      var skippedAlreadyPaidCount = 0;
       var tableRows = {};
       var tableByAcc = {};
       var tableByName = {};
@@ -3825,7 +3876,8 @@
       });
       parsed.forEach(function(item) {
         var nc = normalizeCode(item.empCode);
-        sheetTotalAmt = round2(sheetTotalAmt + (Number(item.amount) || 0));
+        var rawAmt = round2(Number(item.amount) || 0);
+        sheetTotalAmt = round2(sheetTotalAmt + rawAmt);
         var tr = tableRows[nc];
         if (!tr) {
           var ia = normalizeAccountNo(item.accountNo);
@@ -3835,20 +3887,51 @@
           var iname = normalizePersonName(item.empName);
           if (iname && tableByName[iname] && tableByName[iname].length === 1) tr = tableByName[iname][0];
         }
+        var priorPaid = 0;
+        if (dedupPaid) {
+          if (tr) {
+            var rowCodeNc = normalizeCode(tr.getAttribute('data-code'));
+            var domPaid = Number(tr.getAttribute('data-paid'));
+            priorPaid = Number.isFinite(domPaid) ? round2(domPaid) : round2(priorPaidByNorm[rowCodeNc] || 0);
+          } else {
+            var ia2 = normalizeAccountNo(item.accountNo);
+            var safeAccP = (ia2 && priorPaidByAcc[ia2] && idIdx.accToNorms[ia2] && idIdx.accToNorms[ia2].length === 1) ? priorPaidByAcc[ia2] : 0;
+            var iname2 = normalizePersonName(item.empName);
+            var safeNameP = (iname2 && priorPaidByName[iname2] && idIdx.nameToNorms[iname2] && idIdx.nameToNorms[iname2].length === 1) ? priorPaidByName[iname2] : 0;
+            priorPaid = round2(priorPaidByNorm[nc] || safeAccP || safeNameP || 0);
+          }
+        }
+        var effAmt = dedupPaid && priorPaid > 0 ? Math.max(0, round2(rawAmt - priorPaid)) : rawAmt;
+        var deductedNow = round2(rawAmt - effAmt);
+        if (deductedNow > 0) priorDeductedTotal = round2(priorDeductedTotal + deductedNow);
+
         if (tr) {
           var chk = tr.querySelector('.sp-bat-chk');
           var amtInp = tr.querySelector('.sp-bat-amt');
           var remInp = tr.querySelector('.sp-bat-rem');
-          if (chk) chk.checked = true;
-          if (amtInp) amtInp.value = item.amount;
-          if (remInp && item.remarks) remInp.value = item.remarks;
+          if (effAmt > 0) {
+            if (chk) chk.checked = true;
+            if (amtInp) amtInp.value = effAmt;
+            if (remInp && item.remarks) remInp.value = item.remarks;
+            if (tr.style) tr.style.background = '#f0fdf4';
+            changedOrNewCount++;
+            netPayLoaded = round2(netPayLoaded + effAmt);
+          } else {
+            if (chk) chk.checked = false;
+            if (amtInp) amtInp.value = '';
+            if (tr.style) tr.style.background = '#f8fafc';
+            skippedAlreadyPaidCount++;
+          }
           matchedInTable++;
-        } else {
+        } else if (effAmt > 0) {
           var em = findEmployeeByCode(item.empCode);
           var rowPayload = {
             empCode: item.empCode,
             empName: item.empName || (em && em.name) || ('Employee ' + item.empCode),
-            amount: item.amount,
+            amount: effAmt,
+            rawSheetAmount: rawAmt,
+            priorPaid: priorPaid,
+            _deltaHighlight: true,
             remarks: item.remarks || ('Sheet: ' + file.name),
             accountNo: item.accountNo || (em && em.accountNo) || '',
             ifsc: item.ifsc || (em && em.ifsc) || '',
@@ -3860,15 +3943,25 @@
             extraIdxByNorm[nc] = state._batchExtraRows.length;
             state._batchExtraRows.push(rowPayload);
           }
+          changedOrNewCount++;
+          netPayLoaded = round2(netPayLoaded + effAmt);
+        } else {
+          skippedAlreadyPaidCount++;
         }
       });
       var sumEl = document.getElementById('spBatSheetSummary');
       if (sumEl) {
-        sumEl.textContent = '✓ ' + parsed.length + ' employees loaded · Total ' + formatINR(sheetTotalAmt) + (matchedInTable > 0 ? (' (' + matchedInTable + ' ledger matched)') : '');
+        sumEl.textContent = (dedupPaid && priorDeductedTotal > 0)
+          ? ('✓ ' + parsed.length + ' rows · Sheet ' + formatINR(sheetTotalAmt) + ' · Pehle Paid ' + formatINR(priorDeductedTotal) + ' → Naya Pay (Δ) ' + formatINR(netPayLoaded) + ' (' + changedOrNewCount + ' Badha/Naya, ' + skippedAlreadyPaidCount + ' Same/Paid skipped)')
+          : ('✓ ' + parsed.length + ' employees loaded · Total ' + formatINR(sheetTotalAmt) + (matchedInTable > 0 ? (' (' + matchedInTable + ' ledger matched)') : ''));
       }
       renderBatchExtraRowsTable();
       recalcBatchModalTotal();
-      if (window.showToast) window.showToast('✅ ' + parsed.length + ' rows (' + formatINR(sheetTotalAmt) + ') Bank Sheet se batch me load ho gayi!');
+      if (window.showToast) {
+        window.showToast((dedupPaid && priorDeductedTotal > 0)
+          ? ('✅ Smart Dedup: Sheet ' + formatINR(sheetTotalAmt) + ' me se Pehle Paid ' + formatINR(priorDeductedTotal) + ' minus → Sirf ' + formatINR(netPayLoaded) + ' naya load hua!')
+          : ('✅ ' + parsed.length + ' rows (' + formatINR(sheetTotalAmt) + ') Bank Sheet se batch me load ho gayi!'));
+      }
     });
   }
 
@@ -4084,7 +4177,7 @@
       h += '<div style="margin-top:8px;padding:9px 11px;background:#eff6ff;border:1px solid #93c5fd;border-radius:8px;font-size:11px;color:#0f172a">';
       h += '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">';
       h += '<span style="font-weight:800;color:#1e40af">Smart Delta Check &amp; Reconciliation Summary:</span>';
-      h += '<span style="font-variant-numeric:tabular-nums">Sheet ' + formatINR(pt.rawTotal) + ' · Pehle se ' + formatINR(pt.baselineTotal) + ' · <strong style="color:#15803d;background:#dcfce7;padding:1px 7px;border-radius:5px">Net Add (+Δ): +' + formatINR(pt.deltaTotal) + '</strong></span>';
+      h += '<span style="font-variant-numeric:tabular-nums">' + (plan.isDisjointAddon ? ('Alag Emp Sheet ' + formatINR(pt.rawTotal) + ' + Purani ' + formatINR(pt.previousTotal) + ' = <strong style="color:#1d4ed8">Total ' + formatINR(pt.newTotal) + '</strong> · ') : ('Sheet ' + formatINR(pt.rawTotal) + ' · Pehle se ' + formatINR(pt.baselineTotal) + ' · ')) + '<strong style="color:#15803d;background:#dcfce7;padding:1px 7px;border-radius:5px">Net Add (+Δ): +' + formatINR(pt.deltaTotal) + '</strong></span>';
       h += '</div>';
       h += '<div style="margin-top:6px;display:grid;grid-template-columns:repeat(auto-fit,minmax(105px,1fr));gap:6px;font-variant-numeric:tabular-nums">';
       h += '<div style="background:#fff;border:1px solid #cbd5e1;border-radius:6px;padding:4px 7px"><div style="font-size:9.5px;color:#64748b;font-weight:700">Previous Total</div><div style="font-weight:800">' + formatINR(pt.previousTotal) + '</div></div>';
@@ -4950,10 +5043,17 @@
     h += '      <div style="font-size:11px;color:#475569;margin-top:3px">' + (ledger.diffTotal === 0 && ledger.totalBatchPaid > 0 ? ('Batch se ' + formatINR(ledger.totalBatchPaid) + ' paid (Target sheet pending)') : ('Points ' + (ledger.netPointsImpact >= 0 ? '+' : '-') + formatINR(Math.abs(ledger.netPointsImpact)))) + (ledger.empMissedDiffSum > 0 ? (' · Missed +' + formatINR(ledger.empMissedDiffSum)) : '') + (ledger.manualTotal > 0 ? (' · Manual ' + formatINR(ledger.manualTotal)) : '') + '</div>';
     h += '    </div>';
 
+    var disbursedBatchesList = (ledger.batches || []).filter(function(b) { return b && b.status !== 'CANCELLED' && b.status !== 'PLANNED'; });
+    var latestDisbPaid = disbursedBatchesList.length >= 2 ? getBatchPaidTotal(disbursedBatchesList[disbursedBatchesList.length - 1]) : 0;
+    var earlierDisbPaid = disbursedBatchesList.length >= 2 ? round2(ledger.totalBatchPaid - latestDisbPaid) : 0;
+    var paidBatSub = (disbursedBatchesList.length >= 2 && earlierDisbPaid > 0 && latestDisbPaid > 0)
+      ? (ledger.disbursedBatchCount + ' batches (Pehle Paid ' + formatINR(earlierDisbPaid) + ' + Naya ' + formatINR(latestDisbPaid) + ')')
+      : (ledger.disbursedBatchCount + ' batches disbursed' + (ledger.diffBaakiTotal > 0 && ledger.totalBatchPaid > 0 ? (' · Naya/Baaki ' + formatINR(ledger.diffBaakiTotal)) : ''));
+    if (ledger.totalBatchPlanned > 0) paidBatSub += ' · ' + formatINR(ledger.totalBatchPlanned) + ' planned';
     h += '    <div style="background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:12px 14px">';
     h += '      <div style="font-size:11px;font-weight:700;color:#64748b">Diff Me Di (Paid in Batches)</div>';
     h += '      <div style="font-size:21px;font-weight:800;color:#1d4ed8;margin-top:4px;font-variant-numeric:tabular-nums">' + formatINR(ledger.totalBatchPaid) + '</div>';
-    h += '      <div style="font-size:11px;color:#475569;margin-top:3px">' + ledger.disbursedBatchCount + ' batches disbursed' + (ledger.totalBatchPlanned > 0 ? (' · ' + formatINR(ledger.totalBatchPlanned) + ' planned') : '') + '</div>';
+    h += '      <div style="font-size:11px;color:#475569;margin-top:3px">' + esc(paidBatSub) + '</div>';
     h += '    </div>';
 
     var baakiSubTxt = '';
