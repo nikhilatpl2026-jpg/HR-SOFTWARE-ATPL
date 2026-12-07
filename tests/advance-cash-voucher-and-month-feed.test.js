@@ -202,16 +202,25 @@ test('Advance Cash Voucher, Month-Wise Feed, All Files Search & Sidebar Removal'
     assert(container.innerHTML.includes('GRAND TOTAL (ALL 3 MONTHS)'), 'All Months table must show Grand Total row');
     assert(container.innerHTML.includes('id="advMonthFilterSelect"'), 'Header must expose Month Filter dropdown');
 
-    // Filter to 2026-03 and check Deductions tab strip & table
+    // Filter to 2026-03 -> KPI cards, tab counts, and table strip must ONLY show March 2026 numbers
     mockWindow.ATPLAdvanceManager.setTab('deductions');
     mockWindow.ATPLAdvanceManager.setMonthFilterSelection('2026-03');
     assert(container.innerHTML.includes('id="advDedTabMonthFilter"'), 'Deductions tab must expose month filter select');
     assert(container.innerHTML.includes('id="advMonthSummaryStrip"'), 'Deductions tab must show selected month given/recovered strip');
-    assert(container.innerHTML.includes('Saare Mahine Total Outstanding'), 'Summary strip must show All Months Total Outstanding');
+    assert(container.innerHTML.includes('Total Disbursed · March 2026'), 'KPI card must scope to March 2026 when March is selected');
+    assert(container.innerHTML.includes('1 advances in March 2026'), 'KPI count must reflect March 2026 advances only');
+    assert(container.innerHTML.includes('March 2026 Outstanding:'), 'Summary strip must show March 2026 Outstanding when March is selected');
+    assert(!container.innerHTML.includes('3 lifetime advances'), 'Lifetime advances subtitle must NOT appear when single month is selected');
+    assert(container.innerHTML.includes('Advances Register (1)'), 'Tab badge must reflect March 2026 count only');
+    assert(container.innerHTML.includes('All Deductions (1)'), 'Deductions tab badge must reflect March 2026 count only');
     assert(container.innerHTML.includes('26002'), 'March deduction for 26002 must appear when filtered to 2026-03');
 
-    // Reset filter back to All Months
+    // Reset filter back to All Months -> KPI cards, tab counts, and summary strip must show All Months totals
     mockWindow.ATPLAdvanceManager.setMonthFilterSelection('ALL');
     assert(container.innerHTML.includes('All Months Combined (3 Months)'), 'Resetting filter to ALL must show All Months Combined summary');
+    assert(container.innerHTML.includes('3 lifetime advances'), 'Resetting filter to ALL must restore lifetime advances KPI count');
+    assert(container.innerHTML.includes('Advances Register (3)'), 'Resetting filter to ALL must restore all-months Advances count');
+    assert(container.innerHTML.includes('All Deductions (3)'), 'Resetting filter to ALL must restore all-months Deductions count');
+    assert(container.innerHTML.includes('Saare Mahine Total Outstanding:'), 'Resetting filter to ALL must restore Saare Mahine Total Outstanding pill');
   });
 });

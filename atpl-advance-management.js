@@ -2674,6 +2674,21 @@
     var container = document.getElementById('advanceModuleContainer');
     if (!container) return;
 
+    var analytics = getMonthAnalytics(state.selectedMonth, state.selectedDateFilter);
+    var allMonthsSummary = getAllMonthsSummary();
+    var monthOptionKeys = [];
+    allMonthsSummary.months.forEach(function(m) {
+      if (m.monthKey && m.monthKey !== 'UNKNOWN' && monthOptionKeys.indexOf(m.monthKey) < 0) monthOptionKeys.push(m.monthKey);
+    });
+    if (analytics.selected.monthKey && monthOptionKeys.indexOf(analytics.selected.monthKey) < 0) {
+      monthOptionKeys.unshift(analytics.selected.monthKey);
+    }
+
+    var isMonthFiltered = !!state.filterTablesByMonth;
+    var activeFilterMonth = analytics.selected.monthKey;
+
+    var lifetimeActiveCount = 0;
+    var filteredAdvancesList = [];
     var totalDisbursed = 0;
     var totalRecovered = 0;
     var totalOutstanding = 0;
@@ -2682,12 +2697,20 @@
 
     (state.advances || []).forEach(function(a) {
       if (!a) return;
+      var balAll = Number(a.balanceAmount) || 0;
+      if (balAll > 0) lifetimeActiveCount++;
+
+      if (isMonthFiltered && getAdvanceMonthKey(a) !== activeFilterMonth) return;
+      filteredAdvancesList.push(a);
+
       var amt = Number(a.amount) || 0;
       var rec = Number(a.recoveredAmount) || 0;
       var bal = Number(a.balanceAmount) || 0;
-      totalDisbursed += amt;
-      totalRecovered += rec;
-      totalOutstanding += bal;
+      totalDisbursed = round2(totalDisbursed + amt);
+      if (!isMonthFiltered) {
+        totalRecovered = round2(totalRecovered + rec);
+      }
+      totalOutstanding = round2(totalOutstanding + bal);
       if (bal > 0) activeCount++;
 
       var k = normalizeCode(a.empCode);
@@ -2704,46 +2727,62 @@
           dedCount: 0
         };
       }
-      empMap[k].totalAdv += amt;
-      empMap[k].totalRec += rec;
-      empMap[k].totalBal += bal;
+      empMap[k].totalAdv = round2(empMap[k].totalAdv + amt);
+      empMap[k].totalRec = round2(empMap[k].totalRec + rec);
+      empMap[k].totalBal = round2(empMap[k].totalBal + bal);
       empMap[k].count++;
     });
 
+    var filteredDeductionsList = [];
     var salaryCutTotal = 0;
     var voucherCutTotal = 0;
     var manualOtherCutTotal = 0;
     (state.deductions || []).forEach(function(d) {
       if (!d || isDeductionTombstoned(d)) return;
+      if (isMonthFiltered && getDeductionMonthKey(d) !== activeFilterMonth) return;
+      filteredDeductionsList.push(d);
+
       var amt = Number(d.deductedAmount) || 0;
+      if (isMonthFiltered) {
+        totalRecovered = round2(totalRecovered + amt);
+      }
       var isMan = getDeductionSourceType(d) === 'manual';
       var isCv = isCashVoucherDeduction(d);
       if (isMan) {
-        if (isCv) voucherCutTotal += amt;
-        else manualOtherCutTotal += amt;
+        if (isCv) voucherCutTotal = round2(voucherCutTotal + amt);
+        else manualOtherCutTotal = round2(manualOtherCutTotal + amt);
       } else {
-        salaryCutTotal += amt;
+        salaryCutTotal = round2(salaryCutTotal + amt);
       }
 
       var k = normalizeCode(d.empCode);
+      if (!empMap[k] && isMonthFiltered && k) {
+        empMap[k] = {
+          code: d.empCode,
+          name: d.empName || ('Emp ' + d.empCode),
+          totalAdv: 0,
+          totalRec: 0,
+          salaryRec: 0,
+          manualRec: 0,
+          totalBal: 0,
+          count: 0,
+          dedCount: 0
+        };
+      }
       if (empMap[k]) {
         empMap[k].dedCount++;
-        if (isMan) empMap[k].manualRec += amt;
-        else empMap[k].salaryRec += amt;
+        if (isMonthFiltered) empMap[k].totalRec = round2(empMap[k].totalRec + amt);
+        if (isMan) empMap[k].manualRec = round2(empMap[k].manualRec + amt);
+        else empMap[k].salaryRec = round2(empMap[k].salaryRec + amt);
       }
     });
     var manualCutTotal = round2(voucherCutTotal + manualOtherCutTotal);
-    var analytics = getMonthAnalytics(state.selectedMonth, state.selectedDateFilter);
-    var allMonthsSummary = getAllMonthsSummary();
-    var monthOptionKeys = [];
-    allMonthsSummary.months.forEach(function(m) {
-      if (m.monthKey && m.monthKey !== 'UNKNOWN' && monthOptionKeys.indexOf(m.monthKey) < 0) monthOptionKeys.push(m.monthKey);
-    });
-    if (analytics.selected.monthKey && monthOptionKeys.indexOf(analytics.selected.monthKey) < 0) {
-      monthOptionKeys.unshift(analytics.selected.monthKey);
-    }
 
-    var pendingDiffList = (state.pendingDiffs || []).filter(function(p) { return p && !isPendingDiffTombstoned(p); });
+    var pendingDiffList = (state.pendingDiffs || []).filter(function(p) {
+      if (!p || isPendingDiffTombstoned(p)) return false;
+      if (isMonthFiltered && getPendingDiffMonthKey(p) !== activeFilterMonth) return false;
+      return true;
+    });
     var totalPendingDiffAmt = 0;
     var totalPendingDiffBal = 0;
     var openPendingDiffCount = 0;
@@ -2756,8 +2795,8 @@
 
     var badge = document.getElementById('advBadge');
     if (badge) {
-      badge.textContent = activeCount;
-      badge.style.display = activeCount > 0 ? 'inline-block' : 'none';
+      badge.textContent = lifetimeActiveCount;
+      badge.style.display = lifetimeActiveCount > 0 ? 'inline-block' : 'none';
     }
 
     var html = '<div class="adv-shell" style="padding:18px;min-height:100%;background:#f6f7fb;font-family:system-ui,-apple-system,sans-serif">';
@@ -2804,8 +2843,8 @@
     html += '    <span style="font-size:9px;color:#94a3b8">Advances Register, All Deductions, Pending Diff Amount (Cash Adv Voucher), Employee Ledger, aur Month-Wise Report</span>';
     html += '  </div>';
     html += '  <div style="display:flex;gap:4px;background:#f3f4f6;padding:3px;border-radius:9px;flex-wrap:wrap">';
-    html += '    <button onclick="ATPLAdvanceManager.setTab(\'advances\')" style="border:0;background:' + (state.activeTab === 'advances' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'advances' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'advances' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">₹ Advances Register (' + state.advances.length + ')</button>';
-    html += '    <button onclick="ATPLAdvanceManager.setTab(\'deductions\')" style="border:0;background:' + (state.activeTab === 'deductions' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'deductions' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'deductions' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">📉 All Deductions (' + state.deductions.length + ')</button>';
+    html += '    <button onclick="ATPLAdvanceManager.setTab(\'advances\')" style="border:0;background:' + (state.activeTab === 'advances' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'advances' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'advances' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">₹ Advances Register (' + filteredAdvancesList.length + ')</button>';
+    html += '    <button onclick="ATPLAdvanceManager.setTab(\'deductions\')" style="border:0;background:' + (state.activeTab === 'deductions' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'deductions' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'deductions' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">📉 All Deductions (' + filteredDeductionsList.length + ')</button>';
     html += '    <button onclick="ATPLAdvanceManager.setTab(\'pending_diff\')" style="border:0;background:' + (state.activeTab === 'pending_diff' ? '#7c2d12' : 'transparent') + ';color:' + (state.activeTab === 'pending_diff' ? '#fff' : '#7c2d12') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'pending_diff' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">⏳ Pending Diff Amount (' + pendingDiffList.length + ')</button>';
     html += '    <button onclick="ATPLAdvanceManager.setTab(\'ledger\')" style="border:0;background:' + (state.activeTab === 'ledger' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'ledger' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'ledger' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">👥 Employee Ledger (' + Object.keys(empMap).length + ')</button>';
     html += '    <button onclick="ATPLAdvanceManager.setTab(\'monthly\')" style="border:0;background:' + (state.activeTab === 'monthly' ? '#312e81' : 'transparent') + ';color:' + (state.activeTab === 'monthly' ? '#fff' : '#64748b') + ';border-radius:7px;padding:6px 13px;font-size:10px;font-weight:850;cursor:pointer;' + (state.activeTab === 'monthly' ? 'box-shadow:0 1px 2px rgba(15,23,42,.12)' : '') + '">📅 Month-Wise Summary</button>';
@@ -2895,32 +2934,36 @@
     }
     html += '</div>';
 
-    // 4. Metric Statistic Cards
-    html += '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:12px">';
-    html += '  <div style="background:#fff;border:1px solid #e5e7eb;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
-    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Total Disbursed</span>';
+    // 4. Metric Statistic Cards (Filtered Month ONLY when month is selected, or All Months when ALL)
+    var scopeTag = isMonthFiltered ? (' · ' + esc(analytics.selected.label)) : '';
+    var scopeSubAdv = isMonthFiltered ? (filteredAdvancesList.length + ' advances in ' + esc(analytics.selected.label)) : (filteredAdvancesList.length + ' lifetime advances');
+    var scopeSubOut = isMonthFiltered ? ('pending recovery (' + esc(analytics.selected.label) + ')') : 'pending recovery (all months)';
+    var scopeSubEmp = isMonthFiltered ? ('across ' + Object.keys(empMap).length + ' employees in ' + esc(analytics.selected.label)) : ('across ' + Object.keys(empMap).length + ' employees with history');
+    html += '<div id="advKpiCardsGrid" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:12px">';
+    html += '  <div style="background:#fff;border:1px solid ' + (isMonthFiltered ? '#c7d2fe' : '#e5e7eb') + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
+    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Total Disbursed' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#111827">' + formatINR(totalDisbursed) + '</b>';
-    html += '    <small style="font-size:9px;color:#94a3b8">' + state.advances.length + ' lifetime advances</small>';
+    html += '    <small style="font-size:9px;color:#94a3b8">' + scopeSubAdv + '</small>';
     html += '  </div>';
-    html += '  <div style="background:#fff;border:1px solid #e5e7eb;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
-    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Total Recovered</span>';
+    html += '  <div style="background:#fff;border:1px solid ' + (isMonthFiltered ? '#c7d2fe' : '#e5e7eb') + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
+    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Total Recovered' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#15803d">' + formatINR(totalRecovered) + '</b>';
     html += '    <small style="font-size:9px;color:#94a3b8">Sheet: ' + formatINR(salaryCutTotal) + ' · Voucher: ' + formatINR(voucherCutTotal) + ' · Manual: ' + formatINR(manualOtherCutTotal) + '</small>';
     html += '  </div>';
     html += '  <div style="background:#fff;border:1px solid #fecaca;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
-    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#dc2626;font-weight:800">Outstanding Balance</span>';
+    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#dc2626;font-weight:800">Outstanding Balance' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#dc2626">' + formatINR(totalOutstanding) + '</b>';
-    html += '    <small style="font-size:9px;color:#ef4444">pending recovery</small>';
+    html += '    <small style="font-size:9px;color:#ef4444">' + scopeSubOut + '</small>';
     html += '  </div>';
     html += '  <div onclick="ATPLAdvanceManager.setTab(\'pending_diff\')" style="cursor:pointer;background:#fff7ed;border:1px solid #fed7aa;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
-    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#9a3412;font-weight:800">Pending Diff Balance</span>';
+    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#9a3412;font-weight:800">Pending Diff Balance' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#7c2d12">' + formatINR(totalPendingDiffBal) + '</b>';
     html += '    <small style="font-size:9px;color:#c2410c">' + openPendingDiffCount + ' open · ' + formatINR(totalPendingDiffAmt) + ' total diff</small>';
     html += '  </div>';
-    html += '  <div style="background:#fff;border:1px solid #e5e7eb;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
-    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Active Borrowers</span>';
+    html += '  <div style="background:#fff;border:1px solid ' + (isMonthFiltered ? '#c7d2fe' : '#e5e7eb') + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
+    html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Active Borrowers' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#312e81">' + activeCount + '</b>';
-    html += '    <small style="font-size:9px;color:#94a3b8">across ' + Object.keys(empMap).length + ' employees with history</small>';
+    html += '    <small style="font-size:9px;color:#94a3b8">' + scopeSubEmp + '</small>';
     html += '  </div>';
     html += '</div>';
 
@@ -2974,6 +3017,12 @@
       html += '    </select>';
       html += '    <button type="button" onclick="ATPLAdvanceManager.exportAdvanceExcelReport(\'' + esc(analytics.selected.monthKey) + '\')" style="height:32px;padding:0 12px;border:none;border-radius:7px;background:#15803d;color:#fff;font-size:10.5px;font-weight:800;cursor:pointer" title="Download Excel Report: ' + esc(analytics.selected.label) + ' Cuts &amp; ' + esc(nextMonthLbl) + ' Pending">📊 Download Deduction + Next Month Pending Excel</button>';
     } else if (state.activeTab === 'pending_diff') {
+      html += '    <select id="advPdTabMonthFilter" onchange="ATPLAdvanceManager.setMonthFilterSelection(this.value)" style="height:32px;border:1px solid #c7d2fe;border-radius:7px;background:#eef2ff;padding:0 10px;font-size:10px;font-weight:800;color:#312e81;cursor:pointer">';
+      html += '      <option value="ALL"' + (!state.filterTablesByMonth ? ' selected' : '') + '>📅 All Months</option>';
+      monthOptionKeys.forEach(function(mk) {
+        html += '      <option value="' + esc(mk) + '"' + (state.filterTablesByMonth && state.selectedMonth === mk ? ' selected' : '') + '>' + esc(formatMonthKeyLabel(mk)) + '</option>';
+      });
+      html += '    </select>';
       html += '    <select onchange="ATPLAdvanceManager.setPendingDiffCategoryFilter(this.value)" style="height:32px;border:1px solid #d1d5db;border-radius:7px;background:#fff;padding:0 10px;font-size:10px;font-weight:700;color:#475569;cursor:pointer">';
       html += '      <option value="ALL"' + (state.pendingDiffCategoryFilter === 'ALL' ? ' selected' : '') + '>All Types (Salary / Adv / Diff)</option>';
       PENDING_DIFF_CATEGORIES.forEach(function(cat) {
@@ -2988,6 +3037,13 @@
       html += '    </select>';
       html += '    <button type="button" onclick="ATPLAdvanceManager.openPendingDiffModal()" style="height:32px;padding:0 12px;border:none;border-radius:7px;background:#7c2d12;color:#fff;font-size:10px;font-weight:800;cursor:pointer">+ Add Pending Diff</button>';
       html += '    <button type="button" onclick="ATPLAdvanceManager.openPendingDiffFeedModal()" style="height:32px;padding:0 12px;border:1px solid #fdba74;border-radius:7px;background:#fff7ed;color:#9a3412;font-size:10px;font-weight:800;cursor:pointer">📋 Bulk Month Entry</button>';
+    } else if (state.activeTab === 'ledger') {
+      html += '    <select id="advLedgerTabMonthFilter" onchange="ATPLAdvanceManager.setMonthFilterSelection(this.value)" style="height:32px;border:1px solid #c7d2fe;border-radius:7px;background:#eef2ff;padding:0 10px;font-size:10px;font-weight:800;color:#312e81;cursor:pointer">';
+      html += '      <option value="ALL"' + (!state.filterTablesByMonth ? ' selected' : '') + '>📅 All Months</option>';
+      monthOptionKeys.forEach(function(mk) {
+        html += '      <option value="' + esc(mk) + '"' + (state.filterTablesByMonth && state.selectedMonth === mk ? ' selected' : '') + '>' + esc(formatMonthKeyLabel(mk)) + '</option>';
+      });
+      html += '    </select>';
     }
     html += '  </div>';
     html += '</div>';
@@ -3008,9 +3064,11 @@
       }
       html += '  </div>';
       html += '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
-      html += '    <span style="padding:3px 9px;border-radius:999px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-weight:800">🌐 Saare Mahine Total Outstanding: ' + formatINR(allMonthsSummary.totals.totalOutstanding) + '</span>';
       if (state.filterTablesByMonth) {
+        html += '    <span style="padding:3px 9px;border-radius:999px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-weight:800">📅 ' + esc(analytics.selected.label) + ' Outstanding: ' + formatINR(totalOutstanding) + '</span>';
         html += '    <button type="button" onclick="ATPLAdvanceManager.setMonthFilterSelection(\'ALL\')" style="padding:3px 9px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;font-size:10px;font-weight:800;cursor:pointer">↺ Show All Months</button>';
+      } else {
+        html += '    <span style="padding:3px 9px;border-radius:999px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-weight:800">🌐 Saare Mahine Total Outstanding: ' + formatINR(allMonthsSummary.totals.totalOutstanding) + '</span>';
       }
       html += '  </div>';
       html += '</div>';
