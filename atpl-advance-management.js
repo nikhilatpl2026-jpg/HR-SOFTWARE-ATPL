@@ -366,6 +366,109 @@
     };
   }
 
+  function getAllMonthsSummary() {
+    var byMonth = {};
+    function ensureMonth(mk) {
+      var key = /^\d{4}-\d{2}$/.test(String(mk || '')) ? String(mk) : 'UNKNOWN';
+      if (!byMonth[key]) {
+        byMonth[key] = {
+          monthKey: key,
+          label: key === 'UNKNOWN' ? 'Other / Undated' : formatMonthKeyLabel(key),
+          givenTotal: 0,
+          givenCount: 0,
+          recoveredTotal: 0,
+          recCount: 0,
+          salaryRecovered: 0,
+          voucherRecovered: 0,
+          manualOtherRecovered: 0,
+          openBalanceFromMonth: 0,
+          netDiff: 0,
+          runningOutstanding: 0
+        };
+      }
+      return byMonth[key];
+    }
+
+    var grandGiven = 0;
+    var grandGivenCount = 0;
+    var grandRecovered = 0;
+    var grandRecCount = 0;
+    var grandSalaryRec = 0;
+    var grandVoucherRec = 0;
+    var grandManualRec = 0;
+    var grandOutstanding = 0;
+
+    (state.advances || []).forEach(function(a) {
+      if (!a) return;
+      var amt = round2(Number(a.amount) || 0);
+      var bal = round2(Number(a.balanceAmount) || 0);
+      var mk = getAdvanceMonthKey(a);
+      var bucket = ensureMonth(mk);
+      bucket.givenTotal = round2(bucket.givenTotal + amt);
+      bucket.givenCount++;
+      bucket.openBalanceFromMonth = round2(bucket.openBalanceFromMonth + bal);
+      grandGiven = round2(grandGiven + amt);
+      grandGivenCount++;
+      grandOutstanding = round2(grandOutstanding + bal);
+    });
+
+    (state.deductions || []).forEach(function(d) {
+      if (!d || isDeductionTombstoned(d)) return;
+      var amt = round2(Number(d.deductedAmount) || 0);
+      var mk = getDeductionMonthKey(d);
+      var sType = getDeductionSourceType(d);
+      var isVoucher = isCashVoucherDeduction(d);
+      var bucket = ensureMonth(mk);
+      bucket.recoveredTotal = round2(bucket.recoveredTotal + amt);
+      bucket.recCount++;
+      grandRecovered = round2(grandRecovered + amt);
+      grandRecCount++;
+      if (sType === 'salary') {
+        bucket.salaryRecovered = round2(bucket.salaryRecovered + amt);
+        grandSalaryRec = round2(grandSalaryRec + amt);
+      } else if (isVoucher) {
+        bucket.voucherRecovered = round2(bucket.voucherRecovered + amt);
+        grandVoucherRec = round2(grandVoucherRec + amt);
+      } else {
+        bucket.manualOtherRecovered = round2(bucket.manualOtherRecovered + amt);
+        grandManualRec = round2(grandManualRec + amt);
+      }
+    });
+
+    var asc = Object.values(byMonth).sort(function(a, b) {
+      if (a.monthKey === 'UNKNOWN') return -1;
+      if (b.monthKey === 'UNKNOWN') return 1;
+      return a.monthKey.localeCompare(b.monthKey);
+    });
+    var running = 0;
+    asc.forEach(function(row) {
+      row.netDiff = round2(row.givenTotal - row.recoveredTotal);
+      running = round2(Math.max(0, running + row.netDiff));
+      row.runningOutstanding = running;
+    });
+
+    var desc = asc.slice().sort(function(a, b) {
+      if (a.monthKey === 'UNKNOWN') return 1;
+      if (b.monthKey === 'UNKNOWN') return -1;
+      return b.monthKey.localeCompare(a.monthKey);
+    });
+
+    return {
+      months: desc,
+      totals: {
+        monthCount: desc.length,
+        totalGiven: grandGiven,
+        totalGivenCount: grandGivenCount,
+        totalRecovered: grandRecovered,
+        totalRecCount: grandRecCount,
+        totalSalaryRecovered: grandSalaryRec,
+        totalVoucherRecovered: grandVoucherRec,
+        totalManualOtherRecovered: grandManualRec,
+        totalOutstanding: grandOutstanding
+      }
+    };
+  }
+
   // ── 1. EMPLOYEE MASTER LOOKUP ──
   function getMasterEmployees() {
     try {
@@ -2631,6 +2734,14 @@
     });
     var manualCutTotal = round2(voucherCutTotal + manualOtherCutTotal);
     var analytics = getMonthAnalytics(state.selectedMonth, state.selectedDateFilter);
+    var allMonthsSummary = getAllMonthsSummary();
+    var monthOptionKeys = [];
+    allMonthsSummary.months.forEach(function(m) {
+      if (m.monthKey && m.monthKey !== 'UNKNOWN' && monthOptionKeys.indexOf(m.monthKey) < 0) monthOptionKeys.push(m.monthKey);
+    });
+    if (analytics.selected.monthKey && monthOptionKeys.indexOf(analytics.selected.monthKey) < 0) {
+      monthOptionKeys.unshift(analytics.selected.monthKey);
+    }
 
     var pendingDiffList = (state.pendingDiffs || []).filter(function(p) { return p && !isPendingDiffTombstoned(p); });
     var totalPendingDiffAmt = 0;
@@ -2706,6 +2817,14 @@
     html += '  <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap">';
     html += '    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
     html += '      <span style="font-size:11px;font-weight:800;color:#1e293b">📅 Month / Date Check (Pichle Mahine ka Hisab):</span>';
+    html += '      <select id="advMonthFilterSelect" onchange="ATPLAdvanceManager.setMonthFilterSelection(this.value)" style="height:30px;padding:0 9px;border:1px solid #6366f1;border-radius:7px;font-size:11px;font-weight:800;color:#312e81;background:#eef2ff;cursor:pointer" title="All Months Total Outstanding ya specific month filter chunein">';
+    html += '        <option value="ALL"' + (!state.filterTablesByMonth ? ' selected' : '') + '>All Months (Saare Mahine — Total Outstanding)</option>';
+    monthOptionKeys.forEach(function(mk) {
+      var mMatch = allMonthsSummary.months.find(function(x) { return x.monthKey === mk; });
+      var mLbl = formatMonthKeyLabel(mk) + (mMatch ? (' · Diya ' + formatINR(mMatch.givenTotal) + ' / Rec ' + formatINR(mMatch.recoveredTotal)) : '');
+      html += '        <option value="' + esc(mk) + '"' + (state.filterTablesByMonth && state.selectedMonth === mk ? ' selected' : '') + '>' + esc(mLbl) + '</option>';
+    });
+    html += '      </select>';
     html += '      <button type="button" onclick="ATPLAdvanceManager.shiftSelectedMonth(-1)" style="height:30px;padding:0 9px;border:1px solid #d1d5db;background:#f8fafc;color:#334155;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer" title="Previous Month">◀</button>';
     html += '      <input type="month" id="advMonthPicker" value="' + esc(analytics.selected.monthKey) + '" onchange="ATPLAdvanceManager.setSelectedMonth(this.value)" style="height:30px;padding:0 9px;border:1px solid #cbd5e1;border-radius:7px;font-size:11px;font-weight:700;color:#111827;background:#fff">';
     html += '      <button type="button" onclick="ATPLAdvanceManager.shiftSelectedMonth(1)" style="height:30px;padding:0 9px;border:1px solid #d1d5db;background:#f8fafc;color:#334155;border-radius:7px;font-size:11px;font-weight:700;cursor:pointer" title="Next Month">▶</button>';
@@ -2751,6 +2870,19 @@
     html += '        <div>Sheet: <strong style="color:#312e81">' + formatINR(analytics.previous.salaryRecovered) + '</strong></div>';
     html += '        <div>Cash Voucher: <strong style="color:#0f766e">' + formatINR(analytics.previous.voucherRecovered) + '</strong></div>';
     html += '        <div>Net Diff: <strong style="color:' + (analytics.previous.givenTotal - analytics.previous.recoveredTotal > 0 ? '#dc2626' : '#15803d') + '">' + formatINR(round2(analytics.previous.givenTotal - analytics.previous.recoveredTotal)) + '</strong></div>';
+    html += '      </div>';
+    html += '    </div>';
+    // All Months Total Outstanding (Saare Mahine Ek Jagah) Card
+    html += '    <div style="background:linear-gradient(135deg,#eef2ff,#f8fafc);border:1px solid #c7d2fe;border-radius:10px;padding:10px 14px;display:flex;justify-content:space-between;align-items:center;gap:12px">';
+    html += '      <div>';
+    html += '        <div style="font-size:9.5px;font-weight:800;color:#312e81;text-transform:uppercase;letter-spacing:0.6px">All Months Combined (' + allMonthsSummary.totals.monthCount + ' Months)</div>';
+    html += '        <div style="font-size:12px;color:#334155;margin-top:3px">Total Adv Diya: <strong style="color:#111827">' + formatINR(allMonthsSummary.totals.totalGiven) + '</strong> <span style="font-size:10px;color:#64748b">(' + allMonthsSummary.totals.totalGivenCount + ')</span></div>';
+    html += '        <div style="font-size:12px;color:#334155;margin-top:2px">Total Recover Hua: <strong style="color:#15803d">' + formatINR(allMonthsSummary.totals.totalRecovered) + '</strong> <span style="font-size:10px;color:#64748b">(' + allMonthsSummary.totals.totalRecCount + ' cuts)</span></div>';
+    html += '      </div>';
+    html += '      <div style="text-align:right;display:flex;flex-direction:column;align-items:flex-end;gap:4px">';
+    html += '        <div style="font-size:9px;font-weight:800;color:#dc2626;text-transform:uppercase">Total Outstanding</div>';
+    html += '        <div style="font-size:17px;font-weight:900;color:' + (allMonthsSummary.totals.totalOutstanding > 0 ? '#dc2626' : '#15803d') + '">' + formatINR(allMonthsSummary.totals.totalOutstanding) + '</div>';
+    html += '        <button type="button" onclick="ATPLAdvanceManager.setTab(\'monthly\')" style="padding:3px 8px;border:1px solid #818cf8;background:#fff;color:#312e81;border-radius:6px;font-size:10px;font-weight:800;cursor:pointer">📊 All Months View</button>';
     html += '      </div>';
     html += '    </div>';
     html += '  </div>';
@@ -2818,7 +2950,19 @@
       html += '      <option value="HAS_SLIP"' + (state.statusFilter === 'HAS_SLIP' ? ' selected' : '') + '>✅ Signed Slip Uploaded</option>';
       html += '      <option value="NO_SLIP"' + (state.statusFilter === 'NO_SLIP' ? ' selected' : '') + '>📎 Slip Upload Pending</option>';
       html += '    </select>';
+      html += '    <select id="advAdvTabMonthFilter" onchange="ATPLAdvanceManager.setMonthFilterSelection(this.value)" style="height:32px;border:1px solid #c7d2fe;border-radius:7px;background:#eef2ff;padding:0 10px;font-size:10px;font-weight:800;color:#312e81;cursor:pointer">';
+      html += '      <option value="ALL"' + (!state.filterTablesByMonth ? ' selected' : '') + '>📅 All Months</option>';
+      monthOptionKeys.forEach(function(mk) {
+        html += '      <option value="' + esc(mk) + '"' + (state.filterTablesByMonth && state.selectedMonth === mk ? ' selected' : '') + '>' + esc(formatMonthKeyLabel(mk)) + '</option>';
+      });
+      html += '    </select>';
     } else if (state.activeTab === 'deductions') {
+      html += '    <select id="advDedTabMonthFilter" onchange="ATPLAdvanceManager.setMonthFilterSelection(this.value)" style="height:32px;border:1px solid #c7d2fe;border-radius:7px;background:#eef2ff;padding:0 10px;font-size:10px;font-weight:800;color:#312e81;cursor:pointer">';
+      html += '      <option value="ALL"' + (!state.filterTablesByMonth ? ' selected' : '') + '>📅 All Months</option>';
+      monthOptionKeys.forEach(function(mk) {
+        html += '      <option value="' + esc(mk) + '"' + (state.filterTablesByMonth && state.selectedMonth === mk ? ' selected' : '') + '>' + esc(formatMonthKeyLabel(mk)) + '</option>';
+      });
+      html += '    </select>';
       if (state.selectedFileName && state.selectedFileName !== 'ALL' && state.selectedFileName !== 'NONE') {
         html += '    <button type="button" onclick="ATPLAdvanceManager.setSelectedFile(\'NONE\')" title="Clear file filter (back to None)" style="height:32px;padding:0 10px;border:1px solid #c7d2fe;border-radius:7px;background:#eef2ff;color:#312e81;font-size:10px;font-weight:800;cursor:pointer">📄 ' + esc(state.selectedFileName) + ' ✕</button>';
       }
@@ -2850,6 +2994,27 @@
 
     // 6. Table Body Container
     html += '<div style="background:#fff;border:1px solid #e5e7eb;border-top:0;border-radius:0 0 10px 10px;overflow:hidden;box-shadow:0 1px 3px rgba(15,23,42,.02)">';
+    if (state.activeTab === 'deductions' || state.activeTab === 'advances') {
+      html += '<div id="advMonthSummaryStrip" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 14px;background:' + (state.filterTablesByMonth ? '#eef2ff' : '#f8fafc') + ';border-bottom:1px solid #e2e8f0;font-size:11px">';
+      html += '  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
+      if (state.filterTablesByMonth) {
+        html += '    <span style="font-weight:800;color:#312e81">📅 ' + esc(analytics.selected.label) + ':</span>';
+        html += '    <span>Adv Diya: <strong style="color:#111827">' + formatINR(analytics.selected.givenTotal) + '</strong> <small style="color:#64748b">(' + analytics.selected.givenCount + ')</small></span>';
+        html += '    <span>Recover Hua: <strong style="color:#15803d">' + formatINR(analytics.selected.recoveredTotal) + '</strong> <small style="color:#64748b">(Sheet: ' + formatINR(analytics.selected.salaryRecovered) + ' · Voucher: ' + formatINR(analytics.selected.voucherRecovered) + ' · Manual: ' + formatINR(analytics.selected.manualOtherRecovered) + ')</small></span>';
+      } else {
+        html += '    <span style="font-weight:800;color:#312e81">📅 All Months Combined (' + allMonthsSummary.totals.monthCount + ' Months):</span>';
+        html += '    <span>Total Adv Diya: <strong style="color:#111827">' + formatINR(allMonthsSummary.totals.totalGiven) + '</strong></span>';
+        html += '    <span>Total Recover Hua: <strong style="color:#15803d">' + formatINR(allMonthsSummary.totals.totalRecovered) + '</strong></span>';
+      }
+      html += '  </div>';
+      html += '  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+      html += '    <span style="padding:3px 9px;border-radius:999px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-weight:800">🌐 Saare Mahine Total Outstanding: ' + formatINR(allMonthsSummary.totals.totalOutstanding) + '</span>';
+      if (state.filterTablesByMonth) {
+        html += '    <button type="button" onclick="ATPLAdvanceManager.setMonthFilterSelection(\'ALL\')" style="padding:3px 9px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;font-size:10px;font-weight:800;cursor:pointer">↺ Show All Months</button>';
+      }
+      html += '  </div>';
+      html += '</div>';
+    }
     if (state.activeTab === 'advances') {
       html += renderAdvancesTable();
     } else if (state.activeTab === 'deductions') {
@@ -2857,7 +3022,7 @@
     } else if (state.activeTab === 'pending_diff') {
       html += renderPendingDiffsTab(analytics);
     } else if (state.activeTab === 'monthly') {
-      html += renderMonthlySummaryTable(analytics);
+      html += renderMonthlySummaryTable(analytics, allMonthsSummary);
     } else if (state.activeTab === 'ledger') {
       html += renderLedgerTable(empMap);
     }
@@ -3073,7 +3238,9 @@
     return html;
   }
 
-  function renderMonthlySummaryTable(analytics) {
+  function renderMonthlySummaryTable(analytics, allSummaryArg) {
+    var allSummary = allSummaryArg || getAllMonthsSummary();
+    var allRows = (allSummary && Array.isArray(allSummary.months)) ? allSummary.months : [];
     var query = state.searchQuery.toLowerCase().trim();
     var list = (analytics && Array.isArray(analytics.employees) ? analytics.employees : []).filter(function(r) {
       if (!query) return true;
@@ -3081,7 +3248,7 @@
              String(r.name || '').toLowerCase().includes(query);
     });
 
-    if (!list.length) {
+    if (!list.length && !allRows.length) {
       return '<div style="padding:44px 20px;text-align:center;color:#94a3b8;background:#fff">' +
              '  <div style="font-size:34px;margin-bottom:8px;opacity:0.45">📅</div>' +
              '  <div style="font-size:14px;font-weight:700;color:#334155">No Activity in ' + esc(analytics.selected.label) + ' or ' + esc(analytics.previous.label) + '</div>' +
@@ -3090,7 +3257,79 @@
              '</div>';
     }
 
-    var html = '<div style="overflow-x:auto">';
+    var html = '';
+    if (allRows.length) {
+      html += '<div id="advAllMonthsTableBox" style="border-bottom:2px solid #e2e8f0;background:#fff">';
+      html += '  <div style="padding:11px 14px;background:linear-gradient(135deg,#eef2ff,#f8fafc);border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px">';
+      html += '    <div>';
+      html += '      <b style="font-size:12px;color:#312e81">📊 Saare Mahine ka Consolidated Advance &amp; Total Outstanding (All Months in One Place)</b>';
+      html += '      <div style="font-size:10px;color:#64748b;margin-top:2px">Kisi bhi mahine par click karke uss mahine ka Adv Diya / Recover Hua filter karein</div>';
+      html += '    </div>';
+      html += '    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+      html += '      <span style="padding:4px 10px;border-radius:999px;background:#fef2f2;border:1px solid #fecaca;color:#dc2626;font-size:11px;font-weight:850">Total Outstanding (All Months): ' + formatINR(allSummary.totals.totalOutstanding) + '</span>';
+      if (state.filterTablesByMonth) {
+        html += '      <button type="button" onclick="ATPLAdvanceManager.setMonthFilterSelection(\'ALL\')" style="padding:4px 10px;border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:7px;font-size:10px;font-weight:800;cursor:pointer">↺ Show All Months</button>';
+      }
+      html += '    </div>';
+      html += '  </div>';
+      html += '  <div style="overflow-x:auto">';
+      html += '    <table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;background:#fff">';
+      html += '      <thead>';
+      html += '        <tr style="background:#f8fafc;border-bottom:1px solid #e2e8f0;color:#64748b;font-size:9.5px;text-transform:uppercase;letter-spacing:0.6px;font-weight:800">';
+      html += '          <th style="padding:9px 12px">Month</th>';
+      html += '          <th style="padding:9px 12px;text-align:right">Adv Diya (Given ₹)</th>';
+      html += '          <th style="padding:9px 12px;text-align:right">Salary Sheet Cut</th>';
+      html += '          <th style="padding:9px 12px;text-align:right">Cash Voucher / Manual</th>';
+      html += '          <th style="padding:9px 12px;text-align:right;color:#15803d">Total Recover Hua (₹)</th>';
+      html += '          <th style="padding:9px 12px;text-align:right">Month Net (Diya - Rec)</th>';
+      html += '          <th style="padding:9px 12px;text-align:right">Month Adv Pending Bal</th>';
+      html += '          <th style="padding:9px 12px;text-align:center">Filter</th>';
+      html += '        </tr>';
+      html += '      </thead>';
+      html += '      <tbody>';
+      allRows.forEach(function(m) {
+        var isSel = (m.monthKey === analytics.selected.monthKey && state.filterTablesByMonth);
+        var manualCombined = round2((m.voucherRecovered || 0) + (m.manualOtherRecovered || 0));
+        html += '        <tr style="border-bottom:1px solid #f1f5f9;background:' + (isSel ? '#eef2ff' : '#fff') + ';cursor:pointer" onclick="ATPLAdvanceManager.setMonthFilterSelection(\'' + esc(m.monthKey) + '\')">';
+        html += '          <td style="padding:9px 12px;font-weight:800;color:' + (isSel ? '#312e81' : '#0f172a') + '">' + esc(m.label) + (isSel ? ' <span style="font-size:9px;padding:1px 6px;border-radius:999px;background:#312e81;color:#fff;margin-left:4px">FILTERED</span>' : '') + '</td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:700;color:#111827">' + formatINR(m.givenTotal) + ' <span style="font-size:10px;color:#64748b">(' + m.givenCount + ')</span></td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:650;color:#312e81">' + formatINR(m.salaryRecovered) + '</td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:650;color:#0f766e">' + formatINR(manualCombined) + '</td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:800;color:#15803d">' + formatINR(m.recoveredTotal) + ' <span style="font-size:10px;color:#64748b">(' + m.recCount + ')</span></td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:750;color:' + (m.netDiff > 0 ? '#dc2626' : '#15803d') + '">' + formatINR(m.netDiff) + '</td>';
+        html += '          <td style="padding:9px 12px;text-align:right;font-weight:800;color:' + (m.openBalanceFromMonth > 0 ? '#dc2626' : '#15803d') + '">' + formatINR(m.openBalanceFromMonth) + '</td>';
+        html += '          <td style="padding:9px 12px;text-align:center;white-space:nowrap">';
+        html += '            <button type="button" onclick="event.stopPropagation();ATPLAdvanceManager.setMonthFilterSelection(\'' + esc(m.monthKey) + '\')" style="height:25px;padding:0 9px;border:1px solid #c7d2fe;background:' + (isSel ? '#312e81' : '#eef2ff') + ';color:' + (isSel ? '#fff' : '#312e81') + ';border-radius:6px;cursor:pointer;font-size:10px;font-weight:800">' + (isSel ? '✓ Selected' : '🔍 Filter') + '</button>';
+        html += '          </td>';
+        html += '        </tr>';
+      });
+      html += '      </tbody>';
+      html += '      <tfoot>';
+      html += '        <tr style="background:#f8fafc;border-top:2px solid #cbd5e1;font-weight:900;color:#0f172a">';
+      html += '          <td style="padding:10px 12px">GRAND TOTAL (ALL ' + allSummary.totals.monthCount + ' MONTHS)</td>';
+      html += '          <td style="padding:10px 12px;text-align:right">' + formatINR(allSummary.totals.totalGiven) + ' (' + allSummary.totals.totalGivenCount + ')</td>';
+      html += '          <td style="padding:10px 12px;text-align:right;color:#312e81">' + formatINR(allSummary.totals.totalSalaryRecovered) + '</td>';
+      html += '          <td style="padding:10px 12px;text-align:right;color:#0f766e">' + formatINR(round2(allSummary.totals.totalVoucherRecovered + allSummary.totals.totalManualOtherRecovered)) + '</td>';
+      html += '          <td style="padding:10px 12px;text-align:right;color:#15803d">' + formatINR(allSummary.totals.totalRecovered) + ' (' + allSummary.totals.totalRecCount + ')</td>';
+      html += '          <td style="padding:10px 12px;text-align:right;color:#334155">' + formatINR(round2(allSummary.totals.totalGiven - allSummary.totals.totalRecovered)) + '</td>';
+      html += '          <td style="padding:10px 12px;text-align:right;color:' + (allSummary.totals.totalOutstanding > 0 ? '#dc2626' : '#15803d') + ';font-size:13px">' + formatINR(allSummary.totals.totalOutstanding) + '</td>';
+      html += '          <td style="padding:10px 12px;text-align:center;font-size:10px;color:#64748b">All Months</td>';
+      html += '        </tr>';
+      html += '      </tfoot>';
+      html += '    </table>';
+      html += '  </div>';
+      html += '</div>';
+    }
+
+    if (!list.length) {
+      html += '<div style="padding:28px 20px;text-align:center;color:#94a3b8;background:#fff">' +
+              '  <div style="font-size:13px;font-weight:700;color:#334155">No Employee Activity in ' + esc(analytics.selected.label) + ' or ' + esc(analytics.previous.label) + '</div>' +
+              '  <div style="font-size:11px;margin-top:4px;color:#94a3b8">Upar table se kisi bhi active month par click karein ya "Feed Data" se is mahine ka data add karein.</div>' +
+              '</div>';
+      return html;
+    }
+
+    html += '<div style="overflow-x:auto">';
     html += '<table style="width:100%;border-collapse:collapse;font-size:12px;text-align:left;background:#fff">';
     html += '  <thead>';
     html += '    <tr style="background:#fff;border-bottom:1px solid #eef2f7;color:#64748b;font-size:9.5px;text-transform:uppercase;letter-spacing:0.6px;font-weight:800">';
@@ -7264,6 +7503,22 @@
       state.filterTablesByMonth = !!flag;
       renderUI();
     },
+    setMonthFilterSelection: function(val) {
+      var clean = String(val || '').trim();
+      if (!clean || clean === 'ALL') {
+        state.filterTablesByMonth = false;
+        state.selectedDateFilter = '';
+        renderUI();
+        return;
+      }
+      if (/^\d{4}-\d{2}$/.test(clean)) {
+        state.selectedMonth = clean;
+        state.filterTablesByMonth = true;
+        state.selectedDateFilter = '';
+        renderUI();
+      }
+    },
+    getAllMonthsSummary: getAllMonthsSummary,
     setSearch: function(q) {
       state.searchQuery = q || '';
       renderUI();

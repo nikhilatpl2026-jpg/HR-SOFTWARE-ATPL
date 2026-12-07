@@ -164,4 +164,54 @@ test('Advance Cash Voucher, Month-Wise Feed, All Files Search & Sidebar Removal'
     assert.equal(analytics.exactDate.recoveredTotal, 1500);
     assert(container.innerHTML.includes('Pichla Mahina'), 'Rendered UI must display Pichla Mahina comparison');
   });
+
+  await t.test('5. All-Months Total Outstanding & Month Filter for Given / Recovered Advances', () => {
+    const { mockWindow, container } = makeDomCtx();
+    const ctx = vm.createContext(mockWindow);
+    vm.runInContext(advanceJsContent, ctx);
+
+    // Feed Feb, Mar, Apr 2026 data
+    mockWindow.ATPLAdvanceManager.submitMonthFeedBatch(
+      [{ empCode: '25924', givenAmount: '5000', recoveredAmount: '1000', mode: 'Salary Sheet Recovery', remarks: 'Feb' }],
+      '2026-02-10',
+      '2026-02'
+    );
+    mockWindow.ATPLAdvanceManager.submitMonthFeedBatch(
+      [{ empCode: '26002', givenAmount: '8000', recoveredAmount: '2500', mode: 'Cash Voucher', signedBy: 'Ayush ji', remarks: 'Mar' }],
+      '2026-03-14',
+      '2026-03'
+    );
+    mockWindow.ATPLAdvanceManager.submitMonthFeedBatch(
+      [{ empCode: '25924', givenAmount: '2000', recoveredAmount: '500', mode: 'Manual Deduction', remarks: 'Apr' }],
+      '2026-04-05',
+      '2026-04'
+    );
+
+    const summary = mockWindow.ATPLAdvanceManager.getAllMonthsSummary();
+    assert.equal(summary.totals.monthCount, 3);
+    assert.equal(summary.totals.totalGiven, 15000);
+    assert.equal(summary.totals.totalRecovered, 4000);
+    assert.equal(summary.totals.totalSalaryRecovered, 0);
+    assert.equal(summary.totals.totalVoucherRecovered, 2500);
+    assert.equal(summary.totals.totalManualOtherRecovered, 1500);
+    assert.equal(summary.totals.totalOutstanding, 11000);
+
+    // Switch to monthly tab -> verify All-Months consolidated box & Grand Total Outstanding
+    mockWindow.ATPLAdvanceManager.setTab('monthly');
+    assert(container.innerHTML.includes('id="advAllMonthsTableBox"'), 'Monthly tab must render All Months consolidated table');
+    assert(container.innerHTML.includes('GRAND TOTAL (ALL 3 MONTHS)'), 'All Months table must show Grand Total row');
+    assert(container.innerHTML.includes('id="advMonthFilterSelect"'), 'Header must expose Month Filter dropdown');
+
+    // Filter to 2026-03 and check Deductions tab strip & table
+    mockWindow.ATPLAdvanceManager.setTab('deductions');
+    mockWindow.ATPLAdvanceManager.setMonthFilterSelection('2026-03');
+    assert(container.innerHTML.includes('id="advDedTabMonthFilter"'), 'Deductions tab must expose month filter select');
+    assert(container.innerHTML.includes('id="advMonthSummaryStrip"'), 'Deductions tab must show selected month given/recovered strip');
+    assert(container.innerHTML.includes('Saare Mahine Total Outstanding'), 'Summary strip must show All Months Total Outstanding');
+    assert(container.innerHTML.includes('26002'), 'March deduction for 26002 must appear when filtered to 2026-03');
+
+    // Reset filter back to All Months
+    mockWindow.ATPLAdvanceManager.setMonthFilterSelection('ALL');
+    assert(container.innerHTML.includes('All Months Combined (3 Months)'), 'Resetting filter to ALL must show All Months Combined summary');
+  });
 });
