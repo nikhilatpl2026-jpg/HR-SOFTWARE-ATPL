@@ -1,7 +1,7 @@
 (function(g) {
   'use strict';
-  if (!g || g.__ATPL_SERVICE_HISTORY_V1__ === '2.3.0') return;
-  g.__ATPL_SERVICE_HISTORY_V1__ = '2.3.0';
+  if (!g || g.__ATPL_SERVICE_HISTORY_V1__ === '2.4.0') return;
+  g.__ATPL_SERVICE_HISTORY_V1__ = '2.4.0';
 
   var P = 'page-servicehistory';
   var N = 'atpl-sh-nav';
@@ -21,19 +21,25 @@
       'total amot', 'total amount'
     ],
     gross: [
-      'gross salary', 'gross total salary', 'total gross salary', 'total gross',
-      'earned gross salary', 'gross earned salary', 'gross earning salary', 'earned gross',
-      'total earned salary', 'earned salary', 'nett earning amount', 'net earning amount',
-      'net earning', 'nett earning', 'earning amount',
-      'gross amount', 'gross amt', 'gross wages', 'gross wage', 'gross pay',
-      'total earnings', 'total earning', 'salry', 'salary', 'gross package', 'salary package', 'gross', 'total'
+      'total gross earned salary', 'total gross salary', 'total earned salary',
+      'gross earned salary', 'gross earning salary', 'eran gross salary', 'earned gross salary',
+      'nett earning amount', 'net earning amount', 'net earning', 'nett earning', 'earning amount',
+      'earned gross', 'earned salary', 'total earnings', 'total earning',
+      'gross salary', 'gross amount', 'gross amt', 'gross wages', 'gross wage', 'gross pay',
+      'gross total salary', 'total gross', 'salry', 'salary',
+      'gross package', 'salary package', 'gross', 'total'
     ],
     basic: [
-      'basic salary', 'basic wages', 'basic wage', 'basic pay', 'earned basic',
-      'actual basic', 'basic amt', 'basic amount', 'basic da', 'earn basic da', 'earning basic da',
-      'package basic and da', 'basic', 'rate'
+      'earn basic', 'eran basic', 'earned basic', 'earning basic', 'actual basic', 'basic earned',
+      'earn basic da', 'eran basic da', 'earned basic da', 'earning basic da',
+      'gross earnings basic da', 'gross earning basic da', 'earned basic and da', 'earning basic and da',
+      'basic salary', 'basic wages', 'basic wage', 'basic pay', 'basic amt', 'basic amount', 'basic da', 'basic',
+      'package basic and da', 'rate'
     ],
-    hra: ['hra', 'h r a', 'house rent allowance', 'house rent', 'earned hra', 'earning hra', 'hra allowance'],
+    hra: [
+      'earn hra', 'eran hra', 'earned hra', 'earning hra', 'actual hra', 'hra earned',
+      'house rent allowance', 'house rent', 'hra allowance', 'hra', 'h r a'
+    ],
     pf: [
       'employee pf', 'emp pf', 'pf employee', 'pf emp', 'pf emp share', 'employee pf share',
       'pf deduction', 'pf ded', 'ded pf', 'deduction pf', 'pf deductions',
@@ -74,6 +80,8 @@
 
   var S = {
     result: null,
+    lastQuery: '',
+    lastFilesSig: '',
     expanded: {},
     filter: 'all' // 'all' | 'found' | 'statutory' | 'missing'
   };
@@ -439,14 +447,24 @@
   function getFiles() {
     var sources = [];
     try {
+      if (typeof g.getAllLoadedSalaryFiles === 'function') {
+        sources.push(g.getAllLoadedSalaryFiles() || []);
+      }
+    } catch (_) {}
+    try {
       if (g.ATPLCentralFileSync && typeof g.ATPLCentralFileSync.getModuleFiles === 'function') {
         sources.push(g.ATPLCentralFileSync.getModuleFiles('salary') || []);
       }
     } catch (_) {}
     if (Array.isArray(g.FILES)) sources.push(g.FILES);
     try {
-      if (g.ATPLCentralFileSync && g.ATPLCentralFileSync.fileMap && typeof g.ATPLCentralFileSync.fileMap.values === 'function') {
-        sources.push(Array.from(g.ATPLCentralFileSync.fileMap.values()));
+      var fm = g.ATPLCentralFileSync && g.ATPLCentralFileSync.fileMap;
+      if (fm) {
+        if (typeof fm.values === 'function') {
+          sources.push(Array.from(fm.values()));
+        } else if (typeof fm === 'object') {
+          sources.push(Object.keys(fm).map(function(k) { return fm[k]; }));
+        }
       }
     } catch (_) {}
 
@@ -573,6 +591,16 @@
 
   function sheetPriority(name) {
     var nl = norm(name);
+    if (nl.indexOf('draft') >= 0 || nl.indexOf('category') >= 0 || nl.indexOf('catagory') >= 0 ||
+        nl.indexOf('summary') >= 0 || nl.indexOf('department') >= 0 ||
+        nl.indexOf('differance') >= 0 || nl.indexOf('diffrance') >= 0 || nl.indexOf('differnce') >= 0 ||
+        nl.indexOf('difference') >= 0 || nl.indexOf('return aaya') >= 0 || nl.indexOf('pending') >= 0 ||
+        nl.indexOf('cash payment') >= 0 || nl.indexOf('cash sheet') >= 0 ||
+        nl.indexOf('f f') >= 0 || nl.indexOf('no code') >= 0 ||
+        nl.indexOf('bank') >= 0 || nl.indexOf('hdfc') >= 0 || nl.indexOf('sbi') >= 0 ||
+        nl.indexOf('neft') >= 0 || nl.indexOf('attendance') >= 0 || nl.indexOf('attandance') >= 0 ||
+        nl === 'advance' || nl === 'adv') return 5;
+    if (nl.indexOf('left') >= 0) return 15;
     if (nl.indexOf('fourmala') >= 0 || nl.indexOf('formula') >= 0) return 100;
     if (nl.indexOf('manisha') >= 0 || nl.indexOf('manisah') >= 0) return 95;
     if (nl === 'salary sheet' || nl === 'main sheet' || nl === 'salaries') return 90;
@@ -580,29 +608,89 @@
     if (nl.indexOf('pf') >= 0 || nl.indexOf('esic') >= 0 || nl.indexOf('statutory') >= 0 || nl.indexOf('compliance') >= 0) return 75;
     if (nl === 'staff' || nl === 'non staff' || nl.indexOf('worker') >= 0) return 70;
     if (nl === 'sheet1' || nl === 'sheet 1' || nl === 'data') return 50;
-    if (nl.indexOf('category') >= 0 || nl.indexOf('summary') >= 0 || nl.indexOf('department') >= 0 ||
-        nl.indexOf('bank') >= 0 || nl.indexOf('hdfc') >= 0 || nl.indexOf('sbi') >= 0 ||
-        nl.indexOf('neft') >= 0 || nl.indexOf('attendance') >= 0 || nl.indexOf('attandance') >= 0 ||
-        nl === 'advance' || nl === 'adv') return 5;
     return 40;
   }
 
-  function indices(h, aliases, fieldKey) {
+  function findSplitIndex(h) {
+    if (!Array.isArray(h) || !h.length) return -1;
+    var primary = ['paid days', 'total paid days', 'payable days', 'pay days', 'pdays', 'salary package', 'gross package'];
+    var secondary = ['working days', 'actual working days', 'month of days'];
+    var bestPrimary = -1;
+    var bestSecondary = -1;
+    for (var i = 0; i < h.length; i++) {
+      var nh = norm(h[i]);
+      if (!nh) continue;
+      if (primary.indexOf(nh) >= 0) bestPrimary = i;
+      else if (secondary.indexOf(nh) >= 0) bestSecondary = i;
+    }
+    return bestPrimary >= 0 ? bestPrimary : bestSecondary;
+  }
+
+  function classifyColTier(rawNorm, mergedNorm, ci, splitIdx) {
+    var mTxt = mergedNorm || rawNorm || '';
+    var rTxt = rawNorm || '';
+    var isExplicitEarned = /\b(earn|earned|earning|earnings|eran|actual|nett earning|net earning)\b/.test(mTxt);
+    var isExplicitFixed = !isExplicitEarned && (
+      /\b(package|rate|fix|fixed|salary structure|gross package|gross total salary)\b/.test(mTxt) ||
+      rTxt === 'gross total salary' || rTxt === 'salary package' || rTxt === 'gross package' ||
+      rTxt === 'package basic and da' || rTxt === 'rate'
+    );
+    if (isExplicitEarned) return 0;
+    if (splitIdx >= 0) {
+      if (ci > splitIdx && !isExplicitFixed) return 0;
+      if (ci < splitIdx || isExplicitFixed) return 2;
+    }
+    return isExplicitFixed ? 2 : 1;
+  }
+
+  function indices(h, aliases, fieldKey, meta) {
     var out = [];
     var seen = {};
     var normalizedH = h.map(function(v) { return norm(v); });
+    var mergedH = meta && Array.isArray(meta.mergedH) ? meta.mergedH : null;
+    var normalizedM = mergedH ? mergedH.map(function(v) { return norm(v); }) : normalizedH;
+    var splitIdx = (meta && typeof meta.splitIdx === 'number') ? meta.splitIdx : -1;
+    var isPaySplitField = (fieldKey === 'basic' || fieldKey === 'hra' || fieldKey === 'gross');
 
-    for (var ai = 0; ai < aliases.length; ai++) {
-      var alias = aliases[ai];
-      for (var ci = 0; ci < normalizedH.length; ci++) {
-        if (seen[ci]) continue;
-        if (normalizedH[ci] === alias) {
-          seen[ci] = true;
-          out.push(ci);
+    if (isPaySplitField) {
+      var cands = [];
+      for (var ai = 0; ai < aliases.length; ai++) {
+        var alias = aliases[ai];
+        for (var ci = 0; ci < normalizedH.length; ci++) {
+          if (seen[ci]) continue;
+          if (normalizedH[ci] === alias) {
+            seen[ci] = true;
+            var tier = classifyColTier(normalizedH[ci], normalizedM[ci], ci, splitIdx);
+            cands.push({ ci: ci, ai: ai, tier: tier });
+          }
         }
       }
+      if (cands.length) {
+        cands.sort(function(a, b) {
+          if (a.tier !== b.tier) return a.tier - b.tier;
+          if (a.ai !== b.ai) return a.ai - b.ai;
+          return a.ci - b.ci;
+        });
+        if (meta && meta.tiersByField) {
+          var tmap = {};
+          cands.forEach(function(item) { tmap[item.ci] = item.tier; });
+          meta.tiersByField[fieldKey] = tmap;
+        }
+        return cands.map(function(item) { return item.ci; });
+      }
+    } else {
+      for (var ai2 = 0; ai2 < aliases.length; ai2++) {
+        var alias2 = aliases[ai2];
+        for (var ci2 = 0; ci2 < normalizedH.length; ci2++) {
+          if (seen[ci2]) continue;
+          if (normalizedH[ci2] === alias2) {
+            seen[ci2] = true;
+            out.push(ci2);
+          }
+        }
+      }
+      if (out.length) return out;
     }
-    if (out.length) return out;
 
     // Safe semantic fallbacks for statutory deduction & ID columns
     if (fieldKey === 'pf') {
@@ -637,7 +725,7 @@
     var prev = rows[r - 1];
     if (!Array.isArray(prev)) return row;
     var prevStr = prev.map(function(x) { return norm(x); }).join(' ');
-    if (!/\b(earning|earnings|deduction|deductions|salary|statutory|pf|esic|employee)\b/.test(prevStr)) {
+    if (!/\b(earn|earned|earning|earnings|eran|structure|deduction|deductions|salary|statutory|pf|esic|employee|attendance|package|fixed)\b/.test(prevStr)) {
       return row;
     }
     var maxLen = Math.max(prev.length, row.length);
@@ -668,6 +756,9 @@
       var rawH = rows[r] || [];
       if (!Array.isArray(rawH) || rawH.length < 2) continue;
       var mergedH = buildMergedRow(rows, r);
+      var splitIdx = findSplitIndex(rawH);
+      var tiersByField = {};
+      var colMeta = { mergedH: mergedH, splitIdx: splitIdx, tiersByField: tiersByField };
 
       var ni = -1;
       for (var j = 0; j < rawH.length; j++) {
@@ -693,9 +784,9 @@
       var fieldHits = 0;
       Object.keys(A).forEach(function(k) {
         if (k === 'code') return;
-        var cols = indices(rawH, A[k], k);
+        var cols = indices(rawH, A[k], k, colMeta);
         if (!cols.length && mergedH !== rawH) {
-          cols = indices(mergedH, A[k], k);
+          cols = indices(mergedH, A[k], k, colMeta);
         }
         ix[k] = cols;
         if (cols.length) fieldHits++;
@@ -706,7 +797,7 @@
 
       var score = (explicitCodeCols.length ? 20 : (codeCol >= 0 ? 5 : 0)) + (ni >= 0 ? 10 : 0) + (fieldHits * 5) + (ix.pf.length ? 8 : 0) + (ix.esic.length ? 8 : 0) + (ix.gross.length ? 5 : 0) + (ix.manual.length ? 5 : 0);
       if (!best || score > best.score) {
-        best = { hi: r, nameIdx: ni, ix: ix, score: score, headerRow: rawH };
+        best = { hi: r, nameIdx: ni, ix: ix, tiersByField: tiersByField, score: score, headerRow: rawH };
       }
     }
 
@@ -802,18 +893,27 @@
     var explicitCodeCols = indices(rawH, A.code, 'code');
     if (!explicitCodeCols.length) return null;
     var codeCol = explicitCodeCols[0];
+    var mergedH = buildMergedRow(rows, r);
+    var splitIdx = findSplitIndex(rawH);
+    var tiersByField = {};
+    var colMeta = { mergedH: mergedH, splitIdx: splitIdx, tiersByField: tiersByField };
     var ix = { code: [codeCol] };
     var fieldHits = 0;
     Object.keys(A).forEach(function(k) {
       if (k === 'code') return;
-      var cols = indices(rawH, A[k], k);
+      var cols = indices(rawH, A[k], k, colMeta);
+      if (!cols.length && mergedH !== rawH) {
+        cols = indices(mergedH, A[k], k, colMeta);
+      }
       ix[k] = cols;
       if (cols.length) fieldHits++;
     });
     if (fieldHits === 0 && ni < 0) return null;
     var effHeaderRow = rawH;
+    var effTiers = tiersByField;
     if (fieldHits === 0 && prevHdr && prevHdr.ix) {
       effHeaderRow = rawH.slice();
+      effTiers = prevHdr.tiersByField || tiersByField;
       var prevRow = prevHdr.headerRow || [];
       Object.keys(prevHdr.ix).forEach(function(k) {
         if (k === 'code') return;
@@ -826,7 +926,7 @@
         }
       });
     }
-    return { hi: r, nameIdx: ni >= 0 ? ni : (prevHdr ? prevHdr.nameIdx : -1), ix: ix, score: 20 + fieldHits * 5, headerRow: effHeaderRow };
+    return { hi: r, nameIdx: ni >= 0 ? ni : (prevHdr ? prevHdr.nameIdx : -1), ix: ix, tiersByField: effTiers, score: 20 + fieldHits * 5, headerRow: effHeaderRow };
   }
 
   function buildSheetIndex(sh) {
@@ -972,16 +1072,24 @@
         issues: []
       };
 
+      var rTiers = rowHdr.tiersByField || {};
       Object.keys(rIx).forEach(function(k) {
         var cols = rIx[k];
         if (!cols || !cols.length) return;
+        var isNumKey = numericKeys.indexOf(k) >= 0;
         var colIdx = cols[0];
-        var val = numericKeys.indexOf(k) >= 0 ? num(row[colIdx]) : cleanStatId(row[colIdx]);
+        var val = isNumKey ? num(row[colIdx]) : cleanStatId(row[colIdx]);
+        var fTiers = rTiers[k];
+        var firstTier = fTiers ? fTiers[colIdx] : null;
         if ((val == null || val === '') && cols.length > 1) {
           for (var c2 = 1; c2 < cols.length; c2++) {
-            var altVal = numericKeys.indexOf(k) >= 0 ? num(row[cols[c2]]) : cleanStatId(row[cols[c2]]);
+            var altIdx = cols[c2];
+            var altTier = fTiers ? fTiers[altIdx] : null;
+            // Never fall back from a blank earned column to a fixed salary-package column
+            if (firstTier === 0 && altTier === 2) continue;
+            var altVal = isNumKey ? num(row[altIdx]) : cleanStatId(row[altIdx]);
             if (altVal != null && altVal !== '') {
-              colIdx = cols[c2];
+              colIdx = altIdx;
               val = altVal;
               break;
             }
@@ -989,6 +1097,9 @@
         }
         if ((k === 'pf' || k === 'esic') && typeof val === 'number' && val < 0) {
           val = Math.abs(val);
+        }
+        if (isNumKey && typeof val === 'number') {
+          val = round2(val);
         }
         rec.headers[k] = String(rHeaderArr[colIdx] || '');
         rec.values[k] = val;
@@ -1045,12 +1156,18 @@
 
   function matchScore(r) {
     if (!r) return -1;
+    var v = r.values || {};
+    var hasPositivePay = (v.gross != null && v.gross > 0) ||
+                         (v.net != null && v.net > 0) ||
+                         (v.pf != null && v.pf > 0) ||
+                         (v.esic != null && v.esic > 0);
     return (r.priority || 0) +
-      (r.values.manual != null ? 20 : 0) +
-      (r.values.pf != null && r.values.pf > 0 ? 15 : (r.values.pf != null ? 5 : 0)) +
-      (r.values.esic != null && r.values.esic > 0 ? 15 : (r.values.esic != null ? 5 : 0)) +
-      (r.values.gross != null ? 8 : 0) +
-      (r.values.net != null ? 6 : 0);
+      (v.manual != null && v.manual > 0 ? 20 : (v.manual != null ? 8 : 0)) +
+      (v.pf != null && v.pf > 0 ? 15 : (v.pf != null ? 5 : 0)) +
+      (v.esic != null && v.esic > 0 ? 15 : (v.esic != null ? 5 : 0)) +
+      (v.gross != null && v.gross > 0 ? 8 : 0) +
+      (v.net != null && v.net > 0 ? 6 : 0) -
+      (!hasPositivePay ? 65 : 0);
   }
 
   function consolidateMatches(matches) {
@@ -1068,16 +1185,30 @@
     for (var i = 1; i < matches.length; i++) {
       var sec = matches[i];
       if (!sec) continue;
+      var secPrio = sec.priority != null ? sec.priority : 0;
       var usedSec = false;
       if (!empName && sec.empName) {
         empName = sec.empName;
         usedSec = true;
       }
       mergeFields.forEach(function(k) {
+        // Never allow priority-5 summary/diff/bank/category sheets to fill pay fields
+        if (secPrio < 25 && (k === 'gross' || k === 'basic' || k === 'hra' || k === 'net' || k === 'manual' || k === 'ded' || k === 'adv')) return;
         var cur = mergedValues[k];
         var alt = sec.values ? sec.values[k] : undefined;
-        var isMissing = (cur == null || cur === '' || ((k === 'pf' || k === 'esic') && cur === 0));
-        var altValid = (alt != null && alt !== '' && !((k === 'pf' || k === 'esic') && alt === 0));
+        var dedBalanced = (
+          mergedValues.ded != null && mergedValues.ded > 0 &&
+          Math.abs(((mergedValues.pf || 0) + (mergedValues.esic || 0) + (mergedValues.adv || 0)) - mergedValues.ded) <= 2
+        );
+        var isStatZeroReplaceable = (
+          (k === 'pf' || k === 'esic') &&
+          !dedBalanced &&
+          (!(mergedValues.net > 0) || secPrio >= 70)
+        );
+        var isPayZeroReplaceable = (secPrio >= 35 && (k === 'gross' || k === 'basic' || k === 'hra' || k === 'net'));
+        var isZeroReplaceable = isStatZeroReplaceable || isPayZeroReplaceable;
+        var isMissing = (cur == null || cur === '' || (isZeroReplaceable && cur === 0));
+        var altValid = (alt != null && alt !== '' && !((k === 'pf' || k === 'esic' || isPayZeroReplaceable) && alt === 0));
         if (isMissing && altValid) {
           mergedValues[k] = alt;
           if (sec.headers && sec.headers[k]) mergedHeaders[k] = sec.headers[k] + ' (' + sec.sheet + ')';
@@ -1731,6 +1862,13 @@
     }
   }
 
+  function filesListSignature(fs) {
+    if (!Array.isArray(fs)) return '0';
+    return fs.length + ':' + fs.map(function(f) {
+      return (f && (f.name || f.filename || f.id || '')) + '@' + fileRichness(f);
+    }).join('|');
+  }
+
   function search() {
     var inp = $('code');
     var v = inp ? inp.value.trim() : '';
@@ -1743,6 +1881,8 @@
 
     var token = ++activeSearchToken;
     var fs = getFiles();
+    S.lastQuery = v;
+    S.lastFilesSig = filesListSignature(fs);
     if (allFilesCached(fs) || typeof g.setTimeout !== 'function') {
       scanInProgress = false;
       applySearchResult(scan(v));
@@ -1944,8 +2084,38 @@
     if (!S.result) render();
   }
 
+  var syncSubscribed = false;
+  var syncRefreshTimer = null;
+  function bindSyncRefresh() {
+    if (syncSubscribed) return;
+    try {
+      if (g.ATPLCentralFileSync && typeof g.ATPLCentralFileSync.subscribe === 'function') {
+        syncSubscribed = true;
+        var onFilesUpdated = function() {
+          if (typeof g.setTimeout !== 'function') return;
+          if (typeof g.clearTimeout === 'function' && syncRefreshTimer) g.clearTimeout(syncRefreshTimer);
+          syncRefreshTimer = g.setTimeout(function() {
+            syncRefreshTimer = null;
+            var pg = document.getElementById(P);
+            var isActive = pg && pg.classList && pg.classList.contains('active');
+            if (!isActive || scanInProgress || !S.lastQuery || !S.result) return;
+            var curSig = filesListSignature(getFiles());
+            if (curSig !== S.lastFilesSig) {
+              var inp = $('code');
+              if (inp && !inp.value.trim()) inp.value = S.lastQuery;
+              search();
+            }
+          }, 500);
+        };
+        g.ATPLCentralFileSync.subscribe('salary', onFilesUpdated);
+        g.ATPLCentralFileSync.subscribe('files', onFilesUpdated);
+      }
+    } catch (_) {}
+  }
+
   function boot() {
     mount();
+    bindSyncRefresh();
     if (typeof setInterval === 'function') {
       var count = 0;
       var t = setInterval(function() {
@@ -1954,6 +2124,7 @@
           return;
         }
         mount();
+        bindSyncRefresh();
       }, 300);
     }
   }
@@ -1964,5 +2135,5 @@
     boot();
   }
 
-  g.ATPLServiceHistoryV1 = { scan: scan, scanAsync: scanAsync, lookupMasterEmployee: lookupMasterEmployee, warmCache: warmCacheInBackground, version: '2.2.0' };
+  g.ATPLServiceHistoryV1 = { scan: scan, scanAsync: scanAsync, lookupMasterEmployee: lookupMasterEmployee, warmCache: warmCacheInBackground, version: '2.4.0' };
 })(window);

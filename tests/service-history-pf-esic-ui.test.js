@@ -481,4 +481,176 @@ test('Service History Module - PF No, ESIC No, Monthly Deductions & UI Upgrade',
     assert.ok(shSrc.includes('overflow-y:auto!important'), 'CSS rule must override .page overflow:hidden');
     assert.ok(shSrc.includes("p.style.overflowY = 'auto'"), 'Mounted section must allow vertical scroll');
   });
+
+  await t.test('8. Regression: prefers earned Basic/HRA/Gross over fixed Salary Structure / Package columns across 2024-2026 layouts', () => {
+    const files = [
+      // April 2024 Sheet1: duplicate "Basic Salary" & "House Rent Allowance" before/after PDays + Gross Salary vs Total Gross Salary
+      {
+        name: 'Final Salary Sheet April 2024.xlsx',
+        sheets: {
+          'Sheet1': [
+            ['Emp Code', 'Emp Name', 'PDays', 'Basic Salary', 'House Rent Allowance', 'Salary Package', 'Basic Salary', 'House Rent Allowance', 'Gross Salary', 'Bonus', 'OverTime', 'Total Gross Salary', 'PFAmt', 'ESIAmt', 'Total Deduction', 'Net Salary Payable', 'Manual Amount'],
+            ['25009', 'Ashok Shah', 26, 15000, 1000, 16000, 11000, 0, 11000, 617, 846, 12463, 1320, 89, 1409, 11054, 13400]
+          ]
+        }
+      },
+      // June 2025 Master: Package - Basic and DA vs Gross Earnings (Basic + DA) + Manisha Mam - Draft ignored
+      {
+        name: 'Salary Sheet June-25 Master (2).xlsx',
+        sheets: {
+          'Manisha Mam - Draft': [
+            ['Code', 'Card No. 1', 'Amount', 'Dept'],
+            ['25002', 'Iqbal Shah', 7600, 'KW']
+          ],
+          'Salary Sheet Final': [
+            ['Emp Code', 'Emp Name', 'Package - Basic and DA', 'HRA', 'Gross Package', 'TOTAL PAID DAYS', 'Gross Earnings (Basic + DA)', 'Earning HRA', 'Total Earned Salary', 'PF 12%', 'ESIC 0.75%', 'Total Ded', 'Net Payable Amount', 'Manisha Mam'],
+            ['25002', 'Iqbal Shah', 10890, 0, 10890, 15, 6283, 0, 6283, 754, 47, 801, 5482, 7600]
+          ]
+        }
+      },
+      // March 2026 Fourmala Sheet: Basic Salary / GROSS SALARY (fixed) vs EARNING BASIC+DA / NET EARNING (earned)
+      {
+        name: 'March 2026 Salary Sheet Atpl Final.xls',
+        sheets: {
+          'Fourmala Sheet': [
+            ['Emp Code', 'Emp Name', 'Basic Salary', 'House Rent Allowance', 'GROSS SALARY', 'TOTAL PAID DAYS', 'EARNING BASIC+DA', 'Earning HRA', 'NET EARNING', 'PF 12%', 'ESIC 0.75%', 'Total Deduction', 'NET PAYMENT', 'MANUAL AMOUNT'],
+            ['25002', 'Iqbal Shah', 10890, 0, 10890, 26, 9680, 0, 10788.844, 1161.6, 80.916, 1242.516, 9546.328, 10839]
+          ]
+        }
+      },
+      // July 2026 Main Sheet: duplicate Basic/HRA before & after Paid Days + Gross Total Salary vs Total Gross salary + Differance Sheet demoted
+      {
+        name: 'Sent Compilance Sheet July-26 (12).xlsx',
+        sheets: {
+          'Differance Sheet': [
+            ['Emp. ID', 'Name of employee', 'Total Gross salary', 'Manual Amount', 'Diff. Amount', 'Net Payable'],
+            ['00135', 'SAMPAT LAL', 27427, 27660, 233, 233]
+          ],
+          'Main Sheet': [
+            ['', '', 'Salary Structure', '', '', 'Attendance', '', 'Earn Salary Structure', '', '', '', '', '', 'Employee Contribution', '', 'Employer Contribution', ''],
+            ['Employee ID', 'Name of employee', 'Basic', 'HRA', 'Gross \r\nTotal \r\nSalary', 'Month Of Days', 'Paid Days', 'Basic', 'HRA', 'Gross Earned Salary', 'Earned Bonus 8.33%', 'Earned OverTime Hours ', 'Total Gross salary', 'PF@12%', 'ESIC @0.75%', 'Total Deduction', 'Net Payable', 'Manual Amount', 'PF @13%', 'ESI @3.25%'],
+            ['00135', 'SAMPAT LAL', 19915, 7745, 27660, 31, 29, 18630, 7245, 25875, 1552, 0, 27427, 1800, 140, 1940, 25487, 27660, 1950, 605],
+            ['99999', 'ZERO EARNED', 13043, 1957, 15000, 31, 0, '', '', '', '', '', '', 0, 0, 0, 0, 0, 0, 0]
+          ]
+        }
+      },
+      // Oct 2026 Main Sheet: "Eran Salary Structure" typos (Eran Basic, Earn  HRA, Eran Gross Salary, Total Gross Earned Salary)
+      {
+        name: 'Salary Sheet October-26 (1).xlsx',
+        sheets: {
+          'Main Sheet': [
+            ['Empolyee Master', '', 'Attendance', '', 'Salary Structure', '', '', 'Eran Salary Structure', '', '', '', '', '', 'Total Deduction', '', '', ''],
+            ['Emp. ID', 'Name of employee', 'Month Of Days', 'Paid Days', 'Basic', 'HRA', 'Gross \r\nTotal \r\nSalary', 'Eran Basic', 'Earn  HRA', 'Eran Gross Salary', 'Earned Bonus 8.33%', 'Earned Over   Time Amount', 'Total Gross Earned Salary', 'PF       @12%', 'ESIC     @0.75%', 'Total Deduction', 'Net Payable'],
+            ['00135', 'SAMPAT LAL', 31, 28, 20489, 7171, 27660, 19167, 6708, 25875, 1597, 0, 27472, 2300, 144, 2444, 25028]
+          ]
+        }
+      },
+      // Nov 2026 Main Sheet: Earn Basic + Total Gross salary + Catagory wise pivot sheet demoted
+      {
+        name: 'Sent Salary Sheet November-26 (1).xlsx',
+        sheets: {
+          'Catagory wise': [
+            ['Employee ID', 'Name of employee', 'Sum of Total Gross salary', 'Sum of Net Payable'],
+            ['00135', 'SAMPAT LAL', 99999, 99999]
+          ],
+          'Main Sheet': [
+            ['Employee ID', 'Name of employee', 'Basic', 'Gross \r\nTotal \r\nSalary', 'Paid Days', 'Earn Basic', 'Total Gross salary', 'Manual Amount', 'PF@12%', 'ESIC @0.75%', 'Total Deduction', 'Net Payable'],
+            ['00135', 'SAMPAT LAL', 20489, 27660, 28, 19123, 27409, 27660, 2295, 143, 2438, 24971]
+          ]
+        }
+      }
+    ];
+
+    const { mockWindow } = makeDomCtx([], files);
+    const ctx = vm.createContext(mockWindow);
+    vm.runInContext(shCode, ctx);
+
+    const r135 = mockWindow.ATPLServiceHistoryV1.scan('00135');
+    const m135 = Object.fromEntries(r135.months.filter((m) => m.records && m.records.length).map((m) => [m.period, m.records[0]]));
+    assert.equal(m135['2026-07'].sheet, 'Main Sheet');
+    assert.equal(m135['2026-07'].values.basic, 18630);
+    assert.equal(m135['2026-07'].values.hra, 7245);
+    assert.equal(m135['2026-07'].values.gross, 27427);
+    assert.equal(m135['2026-07'].values.pf, 1800);
+    assert.equal(m135['2026-07'].values.esic, 140);
+    assert.equal(m135['2026-07'].values.net, 25487);
+
+    assert.equal(m135['2026-10'].values.basic, 19167);
+    assert.equal(m135['2026-10'].values.hra, 6708);
+    assert.equal(m135['2026-10'].values.gross, 27472);
+    assert.equal(m135['2026-10'].values.pf, 2300);
+
+    assert.equal(m135['2026-11'].sheet, 'Main Sheet');
+    assert.equal(m135['2026-11'].values.basic, 19123);
+    assert.equal(m135['2026-11'].values.gross, 27409);
+
+    // Blank earned cell must NOT fall back to fixed 15000 Salary Structure rate
+    const rZero = mockWindow.ATPLServiceHistoryV1.scan('99999');
+    const mZero = rZero.months.find((m) => m.period === '2026-07');
+    assert.equal(mZero.records[0].values.gross, null);
+    assert.equal(mZero.records[0].values.basic, null);
+
+    const r25002 = mockWindow.ATPLServiceHistoryV1.scan('25002');
+    const m25002 = Object.fromEntries(r25002.months.filter((m) => m.records && m.records.length).map((m) => [m.period, m.records[0]]));
+    assert.equal(m25002['2025-06'].sheet, 'Salary Sheet Final');
+    assert.equal(m25002['2025-06'].values.basic, 6283);
+    assert.equal(m25002['2025-06'].values.gross, 6283);
+    assert.equal(m25002['2026-03'].values.basic, 9680);
+    assert.equal(m25002['2026-03'].values.gross, 10788.84);
+    assert.equal(m25002['2026-03'].values.pf, 1161.6);
+    assert.equal(m25002['2026-03'].values.esic, 80.92);
+
+    const r25009 = mockWindow.ATPLServiceHistoryV1.scan('25009');
+    const m25009 = r25009.months.find((m) => m.period === '2024-04');
+    assert.equal(m25009.records[0].values.basic, 11000);
+    assert.equal(m25009.records[0].values.hra, 0);
+    assert.equal(m25009.records[0].values.gross, 12463);
+  });
+
+  await t.test('9. Regression: AGE PROBLEM zeroed Main Sheet yields to active Sheet2, while balanced ESIC=0 is preserved against shifted Total sheet', () => {
+    const files = [
+      {
+        name: '01-ARORA TEXTILES PVT. LTD. MAY-25  DUGAR JI (1).xlsx',
+        sheets: {
+          'Total': [
+            ['Emp Code', 'Emp Name', 'EARNING BASIC+DA', 'Earning HRA', 'EARNING AMOUNT', 'PF 12%', 'ESIC 0.75%', 'TOTAL DEDUCTION', 'PAYABLE AMOUNT'],
+            ['00439', 'SIKHADI PRASAD', 23600, 3500, 27100, 0, 1800, 1800, 25300]
+          ],
+          'LABOUR WAGES MAY-25': [
+            ['Emp Code', 'Emp Name', 'EARNING BASIC+DA', 'Earning HRA', 'EARNING AMOUNT', 'PF 12%', 'ESIC 0.75%', 'TOTAL DEDUCTION', 'PAYABLE AMOUNT'],
+            ['00439', 'SIKHADI PRASAD', 23600, 3500, 27100, 1800, 0, 1800, 25300]
+          ]
+        }
+      },
+      {
+        name: 'Sent 02 Sheet Aug-26 (2).xlsx',
+        sheets: {
+          'Main Sheet': [
+            ['Employee ID', 'Name of employee', 'Basic', 'Total Gross salary', 'Manual Amount', 'PF@12%', 'ESIC @0.75%', 'Total Deduction', 'Net Payable', 'Remarks'],
+            ['00439', 'SHIKARI PRASAD', 0, 0, 0, 0, 0, 0, 0, 'AGE PROBLEM']
+          ],
+          'Sheet2': [
+            ['Employee ID', 'Name of employee', 'Basic', 'Gross \r\nTotal \r\nSalary', 'Manual Amount', 'PF@12%', 'ESIC @0.75%', 'Total Deduction', 'Net Payable', 'Remarks'],
+            ['00439', 'SHIKARI PRASAD', 21960, 30500, 27100, 1800, 0, 1800, 25247, 'AGE PROBLEM']
+          ]
+        }
+      }
+    ];
+
+    const { mockWindow } = makeDomCtx([], files);
+    const ctx = vm.createContext(mockWindow);
+    vm.runInContext(shCode, ctx);
+
+    const res = mockWindow.ATPLServiceHistoryV1.scan('00439');
+    const may25 = res.months.find((m) => m.period === '2025-05');
+    assert.equal(may25.records[0].sheet, 'LABOUR WAGES MAY-25');
+    assert.equal(may25.records[0].values.pf, 1800);
+    assert.equal(may25.records[0].values.esic, 0, 'Balanced statutory zero ESIC must NOT be overwritten by shifted Total sheet');
+
+    const aug26 = res.months.find((m) => m.period === '2026-08');
+    assert.equal(aug26.records[0].sheet, 'Sheet2', 'Active payout on Sheet2 must beat zeroed AGE PROBLEM row on Main Sheet');
+    assert.equal(aug26.records[0].values.pf, 1800);
+    assert.equal(aug26.records[0].values.net, 25247);
+    assert.equal(aug26.records[0].values.gross, 30500);
+  });
 });
