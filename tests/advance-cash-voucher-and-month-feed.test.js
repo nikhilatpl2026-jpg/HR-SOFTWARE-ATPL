@@ -223,4 +223,69 @@ test('Advance Cash Voucher, Month-Wise Feed, All Files Search & Sidebar Removal'
     assert(container.innerHTML.includes('All Deductions (3)'), 'Resetting filter to ALL must restore all-months Deductions count');
     assert(container.innerHTML.includes('Saare Mahine Total Outstanding:'), 'Resetting filter to ALL must restore Saare Mahine Total Outstanding pill');
   });
+
+  await t.test('6. Cross-month deduction (Nov advance recovered in Dec) scopes Dec Total Recovered KPI strictly to Dec advances while All Months shows combined total', () => {
+    const { mockWindow, container } = makeDomCtx();
+    const ctx = vm.createContext(mockWindow);
+    vm.runInContext(advanceJsContent, ctx);
+
+    // November 2026 advance: 635872, recovered 245506 in December 2026
+    mockWindow.ATPLAdvanceManager.addOrUpdateAdvance({
+      id: 'adv_nov_1',
+      empCode: '25924',
+      empName: 'NOV EMP',
+      advanceDate: '2026-11-15',
+      amount: 635872
+    });
+    mockWindow.ATPLAdvanceManager.deductAdvanceManually({
+      empCode: '25924',
+      advanceId: 'adv_nov_1',
+      amount: 245506,
+      deductionDate: '2026-12-05',
+      mode: 'Manual Deduction',
+      remarks: 'Nov recovery in Dec'
+    });
+
+    // December 2026 advances: 35000 (open) + 22350 (recovered in Dec) = 57350
+    mockWindow.ATPLAdvanceManager.addOrUpdateAdvance({
+      id: 'adv_dec_1',
+      empCode: '26002',
+      empName: 'DEC OPEN',
+      advanceDate: '2026-12-10',
+      amount: 35000
+    });
+    mockWindow.ATPLAdvanceManager.addOrUpdateAdvance({
+      id: 'adv_dec_2',
+      empCode: '25006',
+      empName: 'DEC REPAID',
+      advanceDate: '2026-12-05',
+      amount: 22350
+    });
+    mockWindow.ATPLAdvanceManager.deductAdvanceManually({
+      empCode: '25006',
+      advanceId: 'adv_dec_2',
+      amount: 22350,
+      deductionDate: '2026-12-06',
+      mode: 'Cash Voucher',
+      signedBy: 'Ayush ji',
+      remarks: 'Dec voucher'
+    });
+
+    // Select December 2026 -> Total Disbursed 57,350, Total Recovered 22,350, Outstanding 35,000
+    mockWindow.ATPLAdvanceManager.setTab('advances');
+    mockWindow.ATPLAdvanceManager.setMonthFilterSelection('2026-12');
+    const decHtml = container.innerHTML;
+    assert(decHtml.includes('Total Disbursed · December 2026'), 'Must show December Total Disbursed card');
+    assert(decHtml.includes('57,350'), 'December Total Disbursed must be 57,350');
+    assert(/Total Recovered · December 2026<\/span>\s*<b[^>]*>₹22,350<\/b>/.test(decHtml), 'December Total Recovered KPI card must be 22,350 (only Dec advances recovery)');
+    assert(/Sheet: ₹0 · Voucher: ₹22,350 · Manual: ₹0/.test(decHtml), 'December Total Recovered breakdown must reflect only Dec advances deductions');
+    assert(/Outstanding Balance · December 2026<\/span>\s*<b[^>]*>₹35,000<\/b>/.test(decHtml), 'December Outstanding Balance must be 35,000');
+
+    // Select All Months -> Total Disbursed 6,93,222, Total Recovered 2,67,856, Outstanding 4,25,366
+    mockWindow.ATPLAdvanceManager.setMonthFilterSelection('ALL');
+    const allHtml = container.innerHTML;
+    assert(/Total Recovered<\/span>\s*<b[^>]*>₹2,67,856<\/b>/.test(allHtml), 'All Months Total Recovered KPI card must be 2,67,856');
+    assert(/Sheet: ₹0 · Voucher: ₹22,350 · Manual: ₹2,45,506/.test(allHtml), 'All Months breakdown must include all months deductions');
+    assert(/Outstanding Balance<\/span>\s*<b[^>]*>₹4,25,366<\/b>/.test(allHtml), 'All Months Outstanding Balance must be 4,25,366');
+  });
 });

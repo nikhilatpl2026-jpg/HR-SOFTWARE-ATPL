@@ -2689,6 +2689,7 @@
 
     var lifetimeActiveCount = 0;
     var filteredAdvancesList = [];
+    var filteredAdvanceIdMap = {};
     var totalDisbursed = 0;
     var totalRecovered = 0;
     var totalOutstanding = 0;
@@ -2702,14 +2703,13 @@
 
       if (isMonthFiltered && getAdvanceMonthKey(a) !== activeFilterMonth) return;
       filteredAdvancesList.push(a);
+      if (a.id) filteredAdvanceIdMap[a.id] = true;
 
       var amt = Number(a.amount) || 0;
       var rec = Number(a.recoveredAmount) || 0;
       var bal = Number(a.balanceAmount) || 0;
       totalDisbursed = round2(totalDisbursed + amt);
-      if (!isMonthFiltered) {
-        totalRecovered = round2(totalRecovered + rec);
-      }
+      totalRecovered = round2(totalRecovered + rec);
       totalOutstanding = round2(totalOutstanding + bal);
       if (bal > 0) activeCount++;
 
@@ -2734,20 +2734,28 @@
     });
 
     var filteredDeductionsList = [];
+    var kpiSalaryCutTotal = 0;
+    var kpiVoucherCutTotal = 0;
+    var kpiManualOtherCutTotal = 0;
     var salaryCutTotal = 0;
     var voucherCutTotal = 0;
     var manualOtherCutTotal = 0;
     (state.deductions || []).forEach(function(d) {
       if (!d || isDeductionTombstoned(d)) return;
-      if (isMonthFiltered && getDeductionMonthKey(d) !== activeFilterMonth) return;
-      filteredDeductionsList.push(d);
-
       var amt = Number(d.deductedAmount) || 0;
-      if (isMonthFiltered) {
-        totalRecovered = round2(totalRecovered + amt);
-      }
       var isMan = getDeductionSourceType(d) === 'manual';
       var isCv = isCashVoucherDeduction(d);
+      if (!isMonthFiltered || (d.advanceId && filteredAdvanceIdMap[d.advanceId])) {
+        if (isMan) {
+          if (isCv) kpiVoucherCutTotal = round2(kpiVoucherCutTotal + amt);
+          else kpiManualOtherCutTotal = round2(kpiManualOtherCutTotal + amt);
+        } else {
+          kpiSalaryCutTotal = round2(kpiSalaryCutTotal + amt);
+        }
+      }
+
+      if (isMonthFiltered && getDeductionMonthKey(d) !== activeFilterMonth) return;
+      filteredDeductionsList.push(d);
       if (isMan) {
         if (isCv) voucherCutTotal = round2(voucherCutTotal + amt);
         else manualOtherCutTotal = round2(manualOtherCutTotal + amt);
@@ -2948,7 +2956,7 @@
     html += '  <div style="background:#fff;border:1px solid ' + (isMonthFiltered ? '#c7d2fe' : '#e5e7eb') + ';border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
     html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#64748b;font-weight:800">Total Recovered' + scopeTag + '</span>';
     html += '    <b style="font-size:20px;font-weight:850;color:#15803d">' + formatINR(totalRecovered) + '</b>';
-    html += '    <small style="font-size:9px;color:#94a3b8">Sheet: ' + formatINR(salaryCutTotal) + ' · Voucher: ' + formatINR(voucherCutTotal) + ' · Manual: ' + formatINR(manualOtherCutTotal) + '</small>';
+    html += '    <small style="font-size:9px;color:#94a3b8">Sheet: ' + formatINR(kpiSalaryCutTotal) + ' · Voucher: ' + formatINR(kpiVoucherCutTotal) + ' · Manual: ' + formatINR(kpiManualOtherCutTotal) + '</small>';
     html += '  </div>';
     html += '  <div style="background:#fff;border:1px solid #fecaca;border-radius:11px;padding:12px 14px;display:flex;flex-direction:column;gap:4px;box-shadow:0 1px 2px rgba(15,23,42,.02)">';
     html += '    <span style="font-size:9px;text-transform:uppercase;letter-spacing:.8px;color:#dc2626;font-weight:800">Outstanding Balance' + scopeTag + '</span>';
@@ -3054,9 +3062,15 @@
       html += '<div id="advMonthSummaryStrip" style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;padding:9px 14px;background:' + (state.filterTablesByMonth ? '#eef2ff' : '#f8fafc') + ';border-bottom:1px solid #e2e8f0;font-size:11px">';
       html += '  <div style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">';
       if (state.filterTablesByMonth) {
+        var stripAdvGiven = state.activeTab === 'advances' ? totalDisbursed : analytics.selected.givenTotal;
+        var stripAdvCount = state.activeTab === 'advances' ? filteredAdvancesList.length : analytics.selected.givenCount;
+        var stripRecTotal = state.activeTab === 'advances' ? totalRecovered : analytics.selected.recoveredTotal;
+        var stripSalRec = state.activeTab === 'advances' ? kpiSalaryCutTotal : analytics.selected.salaryRecovered;
+        var stripVouRec = state.activeTab === 'advances' ? kpiVoucherCutTotal : analytics.selected.voucherRecovered;
+        var stripManRec = state.activeTab === 'advances' ? kpiManualOtherCutTotal : analytics.selected.manualOtherRecovered;
         html += '    <span style="font-weight:800;color:#312e81">📅 ' + esc(analytics.selected.label) + ':</span>';
-        html += '    <span>Adv Diya: <strong style="color:#111827">' + formatINR(analytics.selected.givenTotal) + '</strong> <small style="color:#64748b">(' + analytics.selected.givenCount + ')</small></span>';
-        html += '    <span>Recover Hua: <strong style="color:#15803d">' + formatINR(analytics.selected.recoveredTotal) + '</strong> <small style="color:#64748b">(Sheet: ' + formatINR(analytics.selected.salaryRecovered) + ' · Voucher: ' + formatINR(analytics.selected.voucherRecovered) + ' · Manual: ' + formatINR(analytics.selected.manualOtherRecovered) + ')</small></span>';
+        html += '    <span>Adv Diya: <strong style="color:#111827">' + formatINR(stripAdvGiven) + '</strong> <small style="color:#64748b">(' + stripAdvCount + ')</small></span>';
+        html += '    <span>Recover Hua: <strong style="color:#15803d">' + formatINR(stripRecTotal) + '</strong> <small style="color:#64748b">(Sheet: ' + formatINR(stripSalRec) + ' · Voucher: ' + formatINR(stripVouRec) + ' · Manual: ' + formatINR(stripManRec) + ')</small></span>';
       } else {
         html += '    <span style="font-weight:800;color:#312e81">📅 All Months Combined (' + allMonthsSummary.totals.monthCount + ' Months):</span>';
         html += '    <span>Total Adv Diya: <strong style="color:#111827">' + formatINR(allMonthsSummary.totals.totalGiven) + '</strong></span>';
