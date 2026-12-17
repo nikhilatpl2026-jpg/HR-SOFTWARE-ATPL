@@ -372,3 +372,53 @@ test('Tracks exact Sheet & Card placement and Card movement (Card No. 01 -> Card
   win.ATPL360Profile.copySummary('25006');
   assert.ok(getStateMeta().copiedText.includes('Card No. 01 -> Card No. 03'));
 });
+
+test('Accuracy hardening: prevents Card banner leakage, repeating CARD NO false code matches, fixed-vs-earned gross bias, and parses P/HD/Lot cells', () => {
+  const { win } = createEnv({
+    emData: [
+      { emp_id: '3', name: 'RAMESH KUMAR', dept: 'STAFF' },
+      { emp_id: '25006', name: 'BHAGIRATH NAYAK', dept: 'WEAVING' }
+    ]
+  });
+
+  win.FILES = [
+    // Sheet 1: Card No. 01 banner followed by non-card STAFF header + repeating CARD NO column (1..3) that must NOT match emp_id '3'
+    {
+      name: 'Salary_Nov_2026.xlsx',
+      sheets: {
+        'Combined': [
+          ['CARD NO 01', '', '', '', '', '', '', ''],
+          ['EMP CODE', 'EMP NAME', 'Working Days', 'Gross', 'Paid Days', 'Total Gross Earned Salary', 'Net Payable'],
+          ['25006', 'BHAGIRATH NAYAK', 30, 30000, 25, 25000, 23200],
+          ['EMP CODE', 'EMP NAME', 'Working Days', 'Paid Days', 'Gross'],
+          ['3', 'RAMESH KUMAR', 30, 30, 18000]
+        ],
+        'CardSheetNoEmpCode': [
+          ['CARD NO', 'EMP NAME', '1', '2', '3', '4', '5'],
+          ['3', 'SURESH YADAV', 'P', 'HD', '1 (Lot 99)', 'A', 'P'],
+          ['NA', 'BHAGIRATH NAYAK', 'P', 'P', 'HD', 'WO', '1 (Lot 4)']
+        ]
+      }
+    }
+  ];
+
+  // 1. Emp Code '3' (RAMESH KUMAR) must ONLY match his STAFF row (NOT 'SURESH YADAV' in CardSheetNoEmpCode!)
+  // and must NOT inherit CARD NO 01 banner from the upper table!
+  const d3 = win.ATPL360Profile.buildEmployee360Data('3');
+  assert.equal(d3.cardSummary.locations.length, 1, 'Emp Code 3 must NOT match SURESH YADAV row where CARD NO=3');
+  assert.equal(d3.cardSummary.locations[0].cardTag, '', 'STAFF header after CARD NO 01 block must NOT inherit Card No. 01');
+  assert.equal(d3.cardSummary.locations[0].sheetName, 'Combined');
+
+  // 2. Emp Code '25006' must get earned Gross 25000 (not fixed 30000) and Paid Days 25 (not Working Days 30),
+  // PLUS NA-code Name-matched row in CardSheetNoEmpCode with P(1) + P(1) + HD(0.5) + WO(0) + 1(Lot 4)(1) = 3.5 days & Card No. 03? Wait: NA row has no Card col, wait Card No in that row is NA
+  const d25006 = win.ATPL360Profile.buildEmployee360Data('25006');
+  assert.equal(d25006.cardSummary.locations.length, 2);
+  const combRow = d25006.cardSummary.locations.find((x) => x.sheetName === 'Combined');
+  assert.equal(combRow.days, 25);
+  assert.equal(combRow.gross, 25000);
+  assert.equal(combRow.cardLabel, 'Card No. 01');
+
+  const pRow = d25006.cardSummary.locations.find((x) => x.sheetName === 'CardSheetNoEmpCode');
+  assert.equal(pRow.matchedBy, 'By Name');
+  assert.equal(pRow.days, 3.5, 'Must parse P=1, HD=0.5, WO=0, 1(Lot 4)=1 accurately');
+});

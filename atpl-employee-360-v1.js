@@ -391,8 +391,9 @@
   function cKey(v) {
     if (v instanceof Date) return '';
     var s = String(v == null ? '' : v).trim().replace(/\.0+$/, '').replace(/\s+/g, '').toUpperCase();
+    if (!s || /^[-–—]+$/.test(s) || /^(N\/?A|NIL|NONE|NEW|TEMP|NULL)$/.test(s)) return '';
     if (/^\d+$/.test(s)) return s.replace(/^0+/, '') || '0';
-    var pm = s.match(/^[A-Z\/_-]+0*(\d+)$/);
+    var pm = s.match(/^(?:ATPL|EMP|STAFF|WRK)[\/_-]*0*(\d+)$/);
     if (pm) return pm[1].replace(/^0+/, '') || '0';
     return s;
   }
@@ -405,6 +406,26 @@
     if (/^[-–—]+$/.test(s) || /^n\/?a$/i.test(s) || /^nil$/i.test(s) || /^#+$/.test(s)) return null;
     var n = Number(s);
     return isFinite(n) ? n : null;
+  }
+
+  function cParseDailyCell(v) {
+    if (v == null || v === '') return { val: null, hasActivity: false };
+    if (typeof v === 'number') return isFinite(v) ? { val: v, hasActivity: v > 0 } : { val: null, hasActivity: false };
+    var raw = cClean(v);
+    if (!raw || /^[-–—]+$/.test(raw) || /^(a|ab|abs|absent|wo|w\/o|off|leave|cl|el|sl|na|n\/a|nil)$/i.test(raw)) {
+      return { val: null, hasActivity: false };
+    }
+    if (/^(p|pr|present|ok|✓)$/i.test(raw)) return { val: 1, hasActivity: true };
+    if (/^(hd|h|half|0\.5)$/i.test(raw)) return { val: 0.5, hasActivity: true };
+    // Strip (Lot ...) or [Lot ...] annotations before parsing numeric hazri/weight
+    var stripped = raw
+      .replace(/\([^)]*\)/g, ' ')
+      .replace(/\[[^\]]*\]/g, ' ')
+      .replace(/lots?(?:\s*no\.?|\s*#)?\s*(?:[:\-=]|\s+).*$/i, '')
+      .trim();
+    var direct = cNum(stripped);
+    if (direct != null) return { val: direct, hasActivity: direct > 0 };
+    return { val: null, hasActivity: false };
   }
 
   function canonicalCardTag(txt) {
@@ -501,20 +522,39 @@
     var p = cParseMonthFromText(fname);
     if (p) return p;
     var hintM = cExtractMonthOnly(fname);
+    var fallbackP = '';
     for (var i = 0; i < shList.length; i++) {
       var sh = shList[i];
       var p2 = cParseMonthFromText(sh.name || '');
-      if (p2) return p2;
+      if (p2) {
+        if (!hintM || parseInt(p2.split('-')[1], 10) === hintM) return p2;
+        if (!fallbackP) fallbackP = p2;
+      }
       var rows = sh.rows || [];
       for (var r = 0; r < Math.min(8, rows.length); r++) {
         var rowTxt = Array.isArray(rows[r]) ? rows[r].map(function(x) { return x instanceof Date ? x.toDateString() : String(x == null ? '' : x); }).join(' ') : '';
         var p3 = cParseMonthFromText(rowTxt);
-        if (p3) return p3;
+        if (p3) {
+          if (!hintM || parseInt(p3.split('-')[1], 10) === hintM) return p3;
+          if (!fallbackP) fallbackP = p3;
+        }
       }
     }
+    if (fallbackP && !hintM) return fallbackP;
     if (hintM > 0) {
-      var curY = new Date().getFullYear();
-      return curY + '-' + String(hintM).padStart(2, '0');
+      var metaDt = f && (f.lastModified || f.savedAt || f.updatedAt);
+      if (metaDt) {
+        var md = new Date(metaDt);
+        if (!isNaN(md.getTime()) && md.getFullYear() >= 2020 && md.getFullYear() <= 2035) {
+          var my = md.getFullYear();
+          if (hintM > md.getMonth() + 2) my -= 1;
+          return my + '-' + String(hintM).padStart(2, '0');
+        }
+      }
+      var now = new Date();
+      var y = now.getFullYear();
+      if (hintM > now.getMonth() + 2) y -= 1;
+      return y + '-' + String(hintM).padStart(2, '0');
     }
     return 'UNDATED';
   }
@@ -640,6 +680,18 @@
     return out;
   }
 
+  function pickBestCol(cands, splitIdx) {
+    if (!cands || !cands.length) return -1;
+    cands.sort(function(a, b) {
+      var aAfter = splitIdx >= 0 ? (a.ci > splitIdx ? 0 : 1) : 0;
+      var bAfter = splitIdx >= 0 ? (b.ci > splitIdx ? 0 : 1) : 0;
+      if (aAfter !== bAfter) return aAfter - bAfter;
+      if (a.tier !== b.tier) return a.tier - b.tier;
+      return a.ci - b.ci;
+    });
+    return cands[0].ci;
+  }
+
   function matchCardSheetHeader(row) {
     if (!Array.isArray(row) || row.length < 2) return null;
     var codeCol = -1;
@@ -647,12 +699,14 @@
     var nameHeader = '';
     var locCol = -1;
     var explicitCardCol = -1;
-    var daysCol = -1;
-    var grossCol = -1;
-    var manualCol = -1;
-    var netCol = -1;
+    var splitIdx = -1;
     var dayCols = [];
+    var seenDayNums = {};
     var hasCodeWord = false;
+    var daysCands = [];
+    var grossCands = [];
+    var manualCands = [];
+    var netCands = [];
 
     for (var c = 0; c < row.length; c++) {
       var rawTxt = cClean(row[c]);
@@ -700,60 +754,85 @@
         continue;
       }
 
-      if (/^(?:d)?([1-9]|[12]\d|3[01])$/.test(h)) {
-        dayCols.push(c);
+      var dm = h.match(/^(?:d)?([1-9]|[12]\d|3[01])$/);
+      if (dm) {
+        var dNumVal = parseInt(dm[1], 10);
+        if (!seenDayNums[dNumVal]) {
+          seenDayNums[dNumVal] = true;
+          dayCols.push(c);
+        }
         continue;
       }
 
-      if (daysCol < 0 && (
-        h === 'paid days' || h === 'total paid days' || h === 'payable days' || h === 'pay days' ||
-        h === 'pdays' || h === 'working days' || h === 'present days' || h === 'total days' || h === 'days' || h === 'hazri'
-      )) {
-        daysCol = c;
+      if (h === 'paid days' || h === 'total paid days' || h === 'payable days' || h === 'pay days' || h === 'pdays') {
+        daysCands.push({ ci: c, tier: 0 });
+        splitIdx = c;
+        continue;
+      }
+      if (h === 'present days' || h === 'hazri') {
+        daysCands.push({ ci: c, tier: 1 });
+        continue;
+      }
+      if (h === 'working days' || h === 'total days' || h === 'days' || h === 'actual working days') {
+        daysCands.push({ ci: c, tier: 2 });
+        if (splitIdx < 0) splitIdx = c;
         continue;
       }
 
-      if (manualCol < 0 && (
-        h === 'manual amount' || h === 'manual amt' || h === 'mam amount' || h === 'manisha mam' ||
-        h === 'manual salary' || h === 'manual net' || h === 'manual' || h === 'total amot' || h === 'total amount'
-      )) {
-        manualCol = c;
+      if (h === 'manual amount' || h === 'manual amt' || h === 'mam amount' || h === 'manisha mam' || h === 'manual salary' || h === 'manual net' || h === 'manual') {
+        manualCands.push({ ci: c, tier: 0 });
+        continue;
+      }
+      if (h === 'total amot' || h === 'total amount') {
+        manualCands.push({ ci: c, tier: 2 });
         continue;
       }
 
-      if (netCol < 0 && (
-        h === 'net payable' || h === 'net pay' || h === 'net salary' || h === 'net salary payable' ||
-        h === 'payable amount' || h === 'net payment' || h === 'net amount'
-      )) {
-        netCol = c;
+      if (h === 'net salary payable' || h === 'net payable' || h === 'net pay' || h === 'net salary') {
+        netCands.push({ ci: c, tier: 0 });
+        continue;
+      }
+      if (h === 'payable amount' || h === 'net payment' || h === 'net amount') {
+        netCands.push({ ci: c, tier: 1 });
         continue;
       }
 
-      if (grossCol < 0 && (
-        h === 'total gross salary' || h === 'total gross earned salary' || h === 'gross earned salary' ||
-        h === 'gross salary' || h === 'gross total salary' || h === 'gross' || h === 'salry' ||
-        h === 'salary' || h === 'earning amount' || h === 'total'
-      )) {
-        grossCol = c;
+      if (h === 'total gross earned salary' || h === 'gross earned salary' || h === 'eran gross salary' || h === 'earned gross salary' || h === 'earned gross') {
+        grossCands.push({ ci: c, tier: 0 });
+        continue;
+      }
+      if (h === 'total gross salary' || h === 'gross salary' || h === 'earning amount' || h === 'net earning') {
+        grossCands.push({ ci: c, tier: 1 });
+        continue;
+      }
+      if (h === 'gross total salary' || h === 'gross' || h === 'salry' || h === 'salary' || h === 'total') {
+        grossCands.push({ ci: c, tier: 2 });
         continue;
       }
     }
 
-    // Handle sheets where column is literally named "CARD NO" as Employee Code
+    var daysCol = pickBestCol(daysCands, -1);
+    var grossCol = pickBestCol(grossCands, splitIdx);
+    var manualCol = pickBestCol(manualCands, -1);
+    var netCol = pickBestCol(netCands, -1);
+
+    // Track whether CARD NO was only a fallback code column so we validate its contents against repeating card digits
+    var cardColAsFallbackCode = false;
     if (codeCol < 0 && explicitCardCol >= 0 && nameCol >= 0 && explicitCardCol < nameCol) {
-      codeCol = explicitCardCol;
-      explicitCardCol = -1;
-      if (locCol === codeCol) locCol = -1;
+      cardColAsFallbackCode = true;
     }
 
-    if (codeCol < 0 && nameCol < 0) return null;
-    var signalCount = (hasCodeWord ? 1 : 0) + (nameCol >= 0 ? 1 : 0) + (dayCols.length >= 5 ? 2 : 0) +
+    if (codeCol < 0 && !cardColAsFallbackCode && nameCol < 0) return null;
+    var distinctDaysCount = Object.keys(seenDayNums).length;
+    var signalCount = (hasCodeWord ? 1 : 0) + (nameCol >= 0 ? 1 : 0) + (distinctDaysCount >= 5 ? 2 : 0) +
       (daysCol >= 0 ? 1 : 0) + (grossCol >= 0 ? 1 : 0) + (manualCol >= 0 ? 1 : 0) + (netCol >= 0 ? 1 : 0);
     if (signalCount < 2) return null;
+    if (!hasCodeWord && !cardColAsFallbackCode && nameCol < 0) return null;
 
     return {
       row: -1,
       codeCol: codeCol,
+      cardColAsFallbackCode: cardColAsFallbackCode,
       nameCol: nameCol,
       nameHeader: nameHeader,
       locCol: locCol,
@@ -775,21 +854,39 @@
 
   function detectRowBannerCard(row) {
     if (!Array.isArray(row)) return null;
-    var nonEmpty = [];
+    var candidate = null;
     for (var c = 0; c < Math.min(row.length, 15); c++) {
-      var t = cClean(row[c]);
-      if (t) nonEmpty.push(t);
-    }
-    if (!nonEmpty.length || nonEmpty.length > 3) return null;
-    for (var i = 0; i < nonEmpty.length; i++) {
-      var txt = nonEmpty[i];
-      if (txt.length > 48 || isCardTotalLabel(txt)) continue;
-      if (/^(?:card\s*(?:no\.?|number|#|-)?\s*0*\d+|c\s*[-_]?\s*0*\d+)$/i.test(txt) || /\bcard\s*(?:no\.?|number)?\s*0*\d+\b/i.test(txt)) {
+      var txt = cClean(row[c]);
+      if (!txt) continue;
+      if (isCardTotalLabel(txt)) return null;
+      if (txt.length <= 48 && (/^(?:card\s*(?:no\.?|number|#|-)?\s*0*\d+|c\s*[-_]?\s*0*\d+)$/i.test(txt) || /\bcard\s*(?:no\.?|number)?\s*0*\d+\b/i.test(txt))) {
         var tag = canonicalCardTag(txt);
-        if (tag) return { tag: tag, label: txt };
+        if (tag && !candidate) candidate = { tag: tag, label: txt };
       }
     }
-    return null;
+    return candidate;
+  }
+
+  function inferCardNoColIsWorkerCode(rows, startRow, colIdx) {
+    var vals = [];
+    var uniq = {};
+    var maxNum = 0;
+    for (var r = startRow + 1; r < Math.min(rows.length, startRow + 40); r++) {
+      var row = rows[r];
+      if (!Array.isArray(row)) continue;
+      var k = cKey(row[colIdx]);
+      if (!k) continue;
+      vals.push(k);
+      uniq[k] = true;
+      if (/^\d+$/.test(k)) {
+        var n = parseInt(k, 10);
+        if (n > maxNum) maxNum = n;
+      }
+    }
+    if (!vals.length) return false;
+    // Real worker codes are typically >= 100 or unique across rows; repeating small 1..25 values are Card numbers!
+    if (maxNum >= 100) return true;
+    return Object.keys(uniq).length >= Math.max(3, Math.ceil(vals.length * 0.75)) && maxNum > 30;
   }
 
   function parseSheetCardRows(sh) {
@@ -802,8 +899,11 @@
 
     var curHdr = null;
     var bannerTag = '';
+    var lastBannerRow = -100;
+    var dataRowsSinceBanner = 0;
     var activeSection = '';
     var lastNamed = null;
+    var fallbackCodeMode = false;
 
     for (var r = 0; r < rows.length; r++) {
       var row = rows[r];
@@ -816,8 +916,22 @@
       if (maybeHdr) {
         maybeHdr.row = r;
         curHdr = maybeHdr;
+        fallbackCodeMode = curHdr.cardColAsFallbackCode && inferCardNoColIsWorkerCode(rows, r, curHdr.explicitCardCol);
+        if (fallbackCodeMode) {
+          curHdr.codeCol = curHdr.explicitCardCol;
+          curHdr.explicitCardCol = -1;
+          if (curHdr.locCol === curHdr.codeCol) curHdr.locCol = -1;
+        }
         var hdrCardTag = canonicalCardTag(curHdr.nameHeader);
-        if (hdrCardTag) bannerTag = hdrCardTag;
+        if (hdrCardTag) {
+          bannerTag = hdrCardTag;
+          lastBannerRow = r;
+          dataRowsSinceBanner = 0;
+        } else if (dataRowsSinceBanner === 0 && (r - lastBannerRow) <= 3) {
+          // Keep banner placed directly above this table header
+        } else {
+          bannerTag = '';
+        }
         activeSection = '';
         lastNamed = null;
         continue;
@@ -825,7 +939,11 @@
 
       if (!curHdr) {
         var topBanner = detectRowBannerCard(row);
-        if (topBanner) bannerTag = topBanner.tag;
+        if (topBanner) {
+          bannerTag = topBanner.tag;
+          lastBannerRow = r;
+          dataRowsSinceBanner = 0;
+        }
         continue;
       }
 
@@ -843,9 +961,9 @@
       var dailySum = 0;
       var dailyCount = 0;
       for (var dc = 0; dc < curHdr.dayCols.length; dc++) {
-        var dv = cNum(row[curHdr.dayCols[dc]]);
-        if (dv != null && dv >= 0 && dv <= 8) {
-          dailySum = round2(dailySum + dv);
+        var parsedDay = cParseDailyCell(row[curHdr.dayCols[dc]]);
+        if (parsedDay.val != null && parsedDay.val >= 0 && parsedDay.val <= 8) {
+          dailySum = round2(dailySum + parsedDay.val);
           dailyCount++;
         }
       }
@@ -862,10 +980,12 @@
       }
 
       // Check standalone Card banner or section row (e.g. "CARD NO 03" or "OP-TE")
-      if (!rawCode && !locText && daysVal == null && grossVal == null && manualVal == null && netVal == null && dailyCount === 0) {
+      if (!codeKey && !locText && daysVal == null && grossVal == null && manualVal == null && netVal == null && dailyCount === 0) {
         var midBanner = detectRowBannerCard(row);
         if (midBanner) {
           bannerTag = midBanner.tag;
+          lastBannerRow = r;
+          dataRowsSinceBanner = 0;
           activeSection = '';
           lastNamed = null;
           continue;
@@ -878,7 +998,7 @@
       }
 
       // Inherit code only for contiguous identical-name blank-code continuation rows
-      if (!codeKey && rawCode === '' && rawName && lastNamed && cNorm(rawName) === lastNamed.nameNorm) {
+      if (!codeKey && rawName && lastNamed && cNorm(rawName) === lastNamed.nameNorm) {
         codeKey = lastNamed.codeKey;
       } else if (codeKey && rawName) {
         lastNamed = { codeKey: codeKey, nameNorm: cNorm(rawName) };
@@ -890,26 +1010,26 @@
       var cardSource = '';
       if (expCardText) {
         rowCardTag = extractCardTagFromCell(expCardText, true);
-        if (rowCardTag) cardSource = 'row-col';
+        if (rowCardTag) cardSource = 'Card Col';
       }
       if (!rowCardTag && locText) {
         rowCardTag = extractCardTagFromCell(locText, false);
-        if (rowCardTag) cardSource = 'loc-col';
+        if (rowCardTag) cardSource = 'Loc Col';
       }
       if (!rowCardTag) {
         var hdrTagNow = canonicalCardTag(curHdr.nameHeader);
         if (hdrTagNow) {
           rowCardTag = hdrTagNow;
-          cardSource = 'header';
+          cardSource = 'Header';
         }
       }
       if (!rowCardTag && bannerTag) {
         rowCardTag = bannerTag;
-        cardSource = 'banner';
+        cardSource = 'Banner';
       }
       if (!rowCardTag && sheetCardTag) {
         rowCardTag = sheetCardTag;
-        cardSource = 'sheet-tab';
+        cardSource = 'Sheet Tab';
       }
 
       var idxEntry = parsedRows.length;
@@ -925,13 +1045,14 @@
         cardTag: rowCardTag,
         cardNum: cardTagNumber(rowCardTag),
         cardLabel: rowCardTag ? formatCardLabel(rowCardTag) : ('Sheet: ' + sheetName + (activeSection ? ' · ' + activeSection : '')),
-        cardSource: cardSource || 'sheet-only',
+        cardSource: cardSource || 'Sheet Only',
         days: daysVal,
         gross: grossVal,
         manual: manualVal,
         net: netVal,
         isActiveRow: Boolean((daysVal != null && daysVal > 0) || (grossVal != null && grossVal > 0) || (manualVal != null && manualVal > 0) || (netVal != null && netVal > 0))
       };
+      dataRowsSinceBanner++;
       parsedRows.push(recObj);
 
       if (codeKey) {
@@ -1115,7 +1236,7 @@
             rowNo: rec.rowNo,
             empCodeInSheet: rec.rawCode || (masterEmp && masterEmp.emp_id) || rawCode,
             empNameInSheet: rec.rawName,
-            matchedBy: (targetKey && parsed.byCode[targetKey] && parsed.byCode[targetKey].indexOf(idx) >= 0) ? 'code' : 'name',
+            matchedBy: (targetKey && parsed.byCode[targetKey] && parsed.byCode[targetKey].indexOf(idx) >= 0) ? 'By Code' : 'By Name',
             cardTag: rec.cardTag,
             cardNum: rec.cardNum,
             cardLabel: rec.cardLabel,
@@ -1658,14 +1779,15 @@
         '</tr></thead><tbody>';
       rowsToShow.forEach(function(locRow) {
         var payVal = locRow.net != null ? locRow.net : (locRow.manual != null ? locRow.manual : locRow.gross);
+        var matchInfo = [locRow.empCodeInSheet ? ('#' + locRow.empCodeInSheet) : '', locRow.empNameInSheet, locRow.matchedBy].filter(Boolean).join(' · ');
         html += '<tr>' +
           '<td class="e360-tabular" style="font-weight:700">' + esc(locRow.period) + '</td>' +
-          '<td style="font-weight:800;color:' + (locRow.cardTag ? '#4338ca' : '#475569') + '">' + esc(locRow.cardLabel) + '</td>' +
-          '<td style="font-weight:600;color:#0f172a">' + esc(locRow.sheetName) + '</td>' +
+          '<td><div style="font-weight:800;color:' + (locRow.cardTag ? '#4338ca' : '#475569') + '">' + esc(locRow.cardLabel) + '</div><div style="font-size:10.5px;color:#64748b">' + esc(locRow.cardSource || '') + '</div></td>' +
+          '<td><div style="font-weight:600;color:#0f172a">' + esc(locRow.sheetName) + '</div>' + (matchInfo ? '<div style="font-size:10.5px;color:#64748b">' + esc(matchInfo) + '</div>' : '') + '</td>' +
           '<td style="color:#475569">' + esc(locRow.fileName) + '</td>' +
           '<td style="color:#64748b">' + esc([locRow.loc, locRow.sectionName].filter(Boolean).join(' · ') || '—') + '</td>' +
           '<td class="e360-tabular" style="text-align:right;color:#475569">#' + locRow.rowNo + '</td>' +
-          '<td class="e360-tabular" style="text-align:right;font-weight:700;color:' + (locRow.isActiveRow ? '#0f172a' : '#94a3b8') + '">' + (locRow.days != null ? locRow.days : '—') + '</td>' +
+          '<td class="e360-tabular" style="text-align:right;font-weight:700;color:' + (locRow.isActiveRow ? '#0f172a' : '#94a3b8') + '">' + (locRow.days != null ? locRow.days : '—') + (!locRow.isActiveRow ? '<div style="font-size:10px;color:#94a3b8;font-weight:600">inactive</div>' : '') + '</td>' +
           '<td class="e360-tabular" style="text-align:right;font-weight:700">' + (payVal != null ? formatINR(payVal) : '—') + '</td>' +
           '</tr>';
       });
