@@ -32,6 +32,8 @@
     drawerTab: 'overview',
     showFullAadhaar: false,
     scanCache: {}, // normCode -> { status: 'loading'|'ready'|'error', data: null, ts: number }
+    cardCache: {}, // normCode -> { sig: string, summary: null }
+    cardChangesOnly: false,
     printMode: false
   };
 
@@ -371,6 +373,768 @@
     });
   }
 
+
+  // ---------------------------------------------------------------------------
+  // Exact All-Files Sheet & Card Placement Scanner (Card No. 01 -> Card No. 03)
+  // ---------------------------------------------------------------------------
+  var CARD_SHEET_CACHE = typeof WeakMap === 'function' ? new WeakMap() : null;
+
+  function cClean(v) {
+    if (v instanceof Date) return '';
+    return String(v == null ? '' : v).replace(/\r?\n+/g, ' ').replace(/\s+/g, ' ').trim();
+  }
+
+  function cNorm(v) {
+    return cClean(v).toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function cKey(v) {
+    if (v instanceof Date) return '';
+    var s = String(v == null ? '' : v).trim().replace(/\.0+$/, '').replace(/\s+/g, '').toUpperCase();
+    if (/^\d+$/.test(s)) return s.replace(/^0+/, '') || '0';
+    var pm = s.match(/^[A-Z\/_-]+0*(\d+)$/);
+    if (pm) return pm[1].replace(/^0+/, '') || '0';
+    return s;
+  }
+
+  function cNum(v) {
+    if (v instanceof Date) return null;
+    if (typeof v === 'number') return isFinite(v) ? v : null;
+    if (v == null || String(v).trim() === '') return null;
+    var s = String(v).replace(/[₹,\s\u00A0]/g, '').replace(/^\((.*)\)$/, '-$1');
+    if (/^[-–—]+$/.test(s) || /^n\/?a$/i.test(s) || /^nil$/i.test(s) || /^#+$/.test(s)) return null;
+    var n = Number(s);
+    return isFinite(n) ? n : null;
+  }
+
+  function canonicalCardTag(txt) {
+    var s = cClean(txt);
+    if (!s) return '';
+    var m = s.match(/(?:^|\b)card\s*(?:no\.?|number|#|-|_)?\s*0*([1-9]\d?)\b/i);
+    if (m) return 'CARD_' + parseInt(m[1], 10);
+    var cm = s.match(/^c\s*[-_#.]?\s*0*([1-9]\d?)(?=[a-z.\-\s]|$)/i);
+    if (cm) return 'CARD_' + parseInt(cm[1], 10);
+    return '';
+  }
+
+  function extractCardTagFromCell(txt, isExplicitCardCol) {
+    var tag = canonicalCardTag(txt);
+    if (tag) return tag;
+    if (isExplicitCardCol) {
+      var s = cClean(txt);
+      var m = s.match(/^0*([1-9]\d?)$/);
+      if (m) return 'CARD_' + parseInt(m[1], 10);
+    }
+    return '';
+  }
+
+  function formatCardLabel(tag) {
+    var m = String(tag || '').match(/^CARD_(\d+)$/);
+    if (!m) return '';
+    return 'Card No. ' + String(parseInt(m[1], 10)).padStart(2, '0');
+  }
+
+  function cardTagNumber(tag) {
+    var m = String(tag || '').match(/^CARD_(\d+)$/);
+    return m ? parseInt(m[1], 10) : 9999;
+  }
+
+  var C_MONTH_DEFS = [
+    ['january', 1], ['february', 2], ['march', 3], ['april', 4],
+    ['june', 6], ['july', 7], ['august', 8], ['september', 9],
+    ['october', 10], ['november', 11], ['december', 12],
+    ['sept', 9], ['jan', 1], ['feb', 2], ['mar', 3], ['apr', 4],
+    ['may', 5], ['jun', 6], ['jul', 7], ['aug', 8], ['sep', 9],
+    ['oct', 10], ['nov', 11], ['dec', 12]
+  ];
+
+  function cParseMonthFromText(raw) {
+    if (!raw) return '';
+    if (raw instanceof Date && !isNaN(raw.getTime())) {
+      var dy = raw.getFullYear();
+      if (dy >= 2020 && dy <= 2035) return dy + '-' + String(raw.getMonth() + 1).padStart(2, '0');
+      return '';
+    }
+    var pre = String(raw).replace(/\.(xlsx?|xlsm|xlsb|csv)$/i, '').replace(/\(\s*\d{1,3}\s*\)|\[\s*\d{1,3}\s*\]/g, ' ').toLowerCase().trim();
+    if (!pre) return '';
+    var s = pre.replace(/[_.,/()'’`-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    var mNum = 0;
+    for (var i = 0; i < C_MONTH_DEFS.length; i++) {
+      var nm = C_MONTH_DEFS[i][0];
+      if (new RegExp('(?:^|\\b)' + nm + '(?:\\b|(?=\\d))').test(s)) {
+        mNum = C_MONTH_DEFS[i][1];
+        break;
+      }
+    }
+    if (mNum > 0) {
+      var y4 = s.match(/\b(202\d|203\d)\b/);
+      if (y4) return y4[1] + '-' + String(mNum).padStart(2, '0');
+      var y2 = s.match(/\b(\d{2})\b/g);
+      if (y2) {
+        for (var k = 0; k < y2.length; k++) {
+          var v = parseInt(y2[k], 10);
+          if (v >= 20 && v <= 35) return (2000 + v) + '-' + String(mNum).padStart(2, '0');
+        }
+      }
+      return '';
+    }
+    var iso = s.match(/\b(202\d|203\d)\s+(0?[1-9]|1[0-2])\b/);
+    if (iso) return iso[1] + '-' + String(parseInt(iso[2], 10)).padStart(2, '0');
+    var rev = s.match(/\b(0?[1-9]|1[0-2])\s+(202\d|203\d)\b/);
+    if (rev) return rev[2] + '-' + String(parseInt(rev[1], 10)).padStart(2, '0');
+    return '';
+  }
+
+  function cExtractMonthOnly(raw) {
+    if (!raw) return 0;
+    var s = String(raw).replace(/\.(xlsx?|xlsm|xlsb|csv)$/i, '').toLowerCase().replace(/[_.,/()'’`-]+/g, ' ').replace(/\s+/g, ' ').trim();
+    for (var i = 0; i < C_MONTH_DEFS.length; i++) {
+      if (new RegExp('(?:^|\\b)' + C_MONTH_DEFS[i][0] + '(?:\\b|(?=\\d))').test(s)) return C_MONTH_DEFS[i][1];
+    }
+    return 0;
+  }
+
+  function cInferPeriod(f, shList) {
+    if (f && f.period && /^\d{4}-\d{2}$/.test(String(f.period))) return String(f.period);
+    if (f && f.monthKey && /^\d{4}-\d{2}$/.test(String(f.monthKey))) return String(f.monthKey);
+    var fname = (f && (f.name || f.filename || f.id)) || '';
+    var p = cParseMonthFromText(fname);
+    if (p) return p;
+    var hintM = cExtractMonthOnly(fname);
+    for (var i = 0; i < shList.length; i++) {
+      var sh = shList[i];
+      var p2 = cParseMonthFromText(sh.name || '');
+      if (p2) return p2;
+      var rows = sh.rows || [];
+      for (var r = 0; r < Math.min(8, rows.length); r++) {
+        var rowTxt = Array.isArray(rows[r]) ? rows[r].map(function(x) { return x instanceof Date ? x.toDateString() : String(x == null ? '' : x); }).join(' ') : '';
+        var p3 = cParseMonthFromText(rowTxt);
+        if (p3) return p3;
+      }
+    }
+    if (hintM > 0) {
+      var curY = new Date().getFullYear();
+      return curY + '-' + String(hintM).padStart(2, '0');
+    }
+    return 'UNDATED';
+  }
+
+  function isUsableWorkbookFile(f) {
+    if (!f || typeof f !== 'object') return false;
+    var nm = String(f.name || f.filename || f.id || '').toLowerCase().trim();
+    if (!nm) return false;
+    if (/\.(json|pdf|doc|docx|png|jpg|jpeg|txt)$/i.test(nm)) return false;
+    if (nm.indexOf('advance_management') >= 0 || nm.indexOf('atpl_employee_advances') >= 0) return false;
+    if (/(capa[\s_]*form|capa[\s_]*format|offline[\s_]*reconcile|machine[\s_]*rate[\s_]*audit|production[\s_]*data)/i.test(nm)) return false;
+    if (f.isDocument === true && !f.wb && !f.sheets) return false;
+    if (f.module && ['hr_doc', 'challan', 'pf', 'esic'].indexOf(String(f.module).toLowerCase()) >= 0) return false;
+    return true;
+  }
+
+  function fileRichnessScore(f) {
+    if (!f) return 0;
+    if (f.wb && f.wb.SheetNames && f.wb.SheetNames.length) return 4;
+    if (f.sheets && ((Array.isArray(f.sheets) && f.sheets.length) || (!Array.isArray(f.sheets) && Object.keys(f.sheets).length))) return 3;
+    if (f.buf) return 2;
+    if (f.base64 || f.original_b64 || f.file_data) return 1;
+    return 0;
+  }
+
+  function getAllSpreadsheetFiles() {
+    var sources = [];
+    try { if (typeof window.getAllLoadedSalaryFiles === 'function') sources.push(window.getAllLoadedSalaryFiles() || []); } catch (_) {}
+    try {
+      if (window.ATPLCentralFileSync && typeof window.ATPLCentralFileSync.getModuleFiles === 'function') {
+        sources.push(window.ATPLCentralFileSync.getModuleFiles('salary') || []);
+        sources.push(window.ATPLCentralFileSync.getModuleFiles('attendance') || []);
+      }
+    } catch (_) {}
+    if (Array.isArray(window.FILES)) sources.push(window.FILES);
+    try {
+      var fm = window.ATPLCentralFileSync && window.ATPLCentralFileSync.fileMap;
+      if (fm) {
+        if (typeof fm.values === 'function') sources.push(Array.from(fm.values()));
+        else if (typeof fm === 'object') sources.push(Object.keys(fm).map(function(k) { return fm[k]; }));
+      }
+    } catch (_) {}
+
+    var byKey = {};
+    var order = [];
+    sources.forEach(function(arr) {
+      if (!Array.isArray(arr)) return;
+      arr.forEach(function(f) {
+        if (!isUsableWorkbookFile(f)) return;
+        var k = String(f.name || f.filename || f.id || '').trim().toLowerCase();
+        if (!k) return;
+        if (!byKey[k]) {
+          byKey[k] = f;
+          order.push(k);
+        } else if (fileRichnessScore(f) > fileRichnessScore(byKey[k])) {
+          byKey[k] = f;
+        }
+      });
+    });
+    return order.map(function(k) { return byKey[k]; });
+  }
+
+  function getFilesSignature(files) {
+    return (files || []).map(function(f) {
+      var n = String(f.name || f.filename || f.id || '');
+      var s = f.wb && f.wb.SheetNames ? f.wb.SheetNames.length : (Array.isArray(f.sheets) ? f.sheets.length : 0);
+      return n + ':' + s + ':' + String(f.savedAt || f.updatedAt || '');
+    }).join('|');
+  }
+
+  function decodeFileSheets(f) {
+    var out = [];
+    var wb = f && f.wb;
+    if (!wb && f && (f.buf || f.base64 || f.original_b64 || f.file_data)) {
+      try {
+        var rawBuf = f.buf;
+        if (!rawBuf && (f.base64 || f.original_b64 || f.file_data)) {
+          var clean = String(f.base64 || f.original_b64 || f.file_data).replace(/^data:[^;]+;base64,/, '').trim();
+          if (clean && typeof atob === 'function') {
+            var bin = atob(clean);
+            var u8 = new Uint8Array(bin.length);
+            for (var bi = 0; bi < bin.length; bi++) u8[bi] = bin.charCodeAt(bi);
+            rawBuf = u8;
+          } else if (clean && typeof Buffer !== 'undefined') {
+            rawBuf = new Uint8Array(Buffer.from(clean, 'base64'));
+          }
+        }
+        if (rawBuf && typeof window.parseWB === 'function') {
+          wb = window.parseWB(rawBuf);
+        } else if (rawBuf && window.XLSX && typeof window.XLSX.read === 'function') {
+          wb = window.XLSX.read(rawBuf, { type: 'array', cellDates: true });
+        }
+        if (wb && Array.isArray(wb.SheetNames) && wb.SheetNames.length) f.wb = wb;
+      } catch (_) {}
+    }
+    try {
+      if (wb && window.XLSX && window.XLSX.utils && wb.SheetNames && wb.Sheets) {
+        wb.SheetNames.forEach(function(sn) {
+          var ws = wb.Sheets[sn];
+          if (!ws) return;
+          var rows = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: true, defval: '' });
+          if (Array.isArray(rows) && rows.length) out.push({ name: sn, rows: rows });
+        });
+        if (out.length) return out;
+      }
+    } catch (_) {}
+
+    var s = f && f.sheets;
+    if (Array.isArray(s)) {
+      s.forEach(function(x) {
+        if (!x) return;
+        var rows = x.rows || x.data || [];
+        if (Array.isArray(rows) && rows.length) out.push({ name: x.name || 'Sheet', rows: rows });
+      });
+      if (out.length) return out;
+    } else if (s && typeof s === 'object') {
+      Object.keys(s).forEach(function(sn) {
+        var x = s[sn];
+        var rows = Array.isArray(x) ? x : ((x && (x.rows || x.data)) || []);
+        if (Array.isArray(rows) && rows.length) out.push({ name: sn, rows: rows });
+      });
+    }
+    return out;
+  }
+
+  function matchCardSheetHeader(row) {
+    if (!Array.isArray(row) || row.length < 2) return null;
+    var codeCol = -1;
+    var nameCol = -1;
+    var nameHeader = '';
+    var locCol = -1;
+    var explicitCardCol = -1;
+    var daysCol = -1;
+    var grossCol = -1;
+    var manualCol = -1;
+    var netCol = -1;
+    var dayCols = [];
+    var hasCodeWord = false;
+
+    for (var c = 0; c < row.length; c++) {
+      var rawTxt = cClean(row[c]);
+      if (!rawTxt) continue;
+      var h = cNorm(rawTxt);
+      if (!h) continue;
+
+      if (codeCol < 0 && (
+        h === 'employee code' || h === 'emp code' || h === 'employee id' || h === 'emp id' ||
+        h === 'empcode' || h === 'empid' || h === 'e code' || h === 'ecode' ||
+        h === 'emp no' || h === 'empno' || h === 'employee no' || h === 'employee number' ||
+        h === 'staff code' || h === 'staff id' || h === 'worker code' || h === 'worker id' ||
+        h === 'id no' || h === 'token no' || h === 'badli no' || h === 'code'
+      )) {
+        codeCol = c;
+        hasCodeWord = true;
+        continue;
+      }
+
+      if (nameCol < 0 && (
+        h === 'employee name' || h === 'employee s name' || h === 'name of employee' || h === 'name of employe' ||
+        h === 'emp name' || h === 'emp s name' || h === 'empname' || h === 'worker name' ||
+        h === 'worker s name' || h === 'staff name' || h === 'name of worker' || h === 'name of staff' ||
+        h === 'full name' || h === 'name' || h === 'karamchari' ||
+        /^card\s*(?:no\.?|number|#)?\s*0*\d+$/.test(h)
+      )) {
+        nameCol = c;
+        nameHeader = rawTxt;
+        continue;
+      }
+
+      if (explicitCardCol < 0 && (
+        h === 'card' || h === 'card no' || h === 'card number' || h === 'card location' || h === 'card loc'
+      )) {
+        explicitCardCol = c;
+        if (locCol < 0) locCol = c;
+        continue;
+      }
+
+      if (locCol < 0 && (
+        h === 'loc' || h === 'loctation' || h === 'location' || h === 'work location' ||
+        h === 'machine' || h === 'machine code' || h === 'dept' || h === 'department' || h === 'section'
+      )) {
+        locCol = c;
+        continue;
+      }
+
+      if (/^(?:d)?([1-9]|[12]\d|3[01])$/.test(h)) {
+        dayCols.push(c);
+        continue;
+      }
+
+      if (daysCol < 0 && (
+        h === 'paid days' || h === 'total paid days' || h === 'payable days' || h === 'pay days' ||
+        h === 'pdays' || h === 'working days' || h === 'present days' || h === 'total days' || h === 'days' || h === 'hazri'
+      )) {
+        daysCol = c;
+        continue;
+      }
+
+      if (manualCol < 0 && (
+        h === 'manual amount' || h === 'manual amt' || h === 'mam amount' || h === 'manisha mam' ||
+        h === 'manual salary' || h === 'manual net' || h === 'manual' || h === 'total amot' || h === 'total amount'
+      )) {
+        manualCol = c;
+        continue;
+      }
+
+      if (netCol < 0 && (
+        h === 'net payable' || h === 'net pay' || h === 'net salary' || h === 'net salary payable' ||
+        h === 'payable amount' || h === 'net payment' || h === 'net amount'
+      )) {
+        netCol = c;
+        continue;
+      }
+
+      if (grossCol < 0 && (
+        h === 'total gross salary' || h === 'total gross earned salary' || h === 'gross earned salary' ||
+        h === 'gross salary' || h === 'gross total salary' || h === 'gross' || h === 'salry' ||
+        h === 'salary' || h === 'earning amount' || h === 'total'
+      )) {
+        grossCol = c;
+        continue;
+      }
+    }
+
+    // Handle sheets where column is literally named "CARD NO" as Employee Code
+    if (codeCol < 0 && explicitCardCol >= 0 && nameCol >= 0 && explicitCardCol < nameCol) {
+      codeCol = explicitCardCol;
+      explicitCardCol = -1;
+      if (locCol === codeCol) locCol = -1;
+    }
+
+    if (codeCol < 0 && nameCol < 0) return null;
+    var signalCount = (hasCodeWord ? 1 : 0) + (nameCol >= 0 ? 1 : 0) + (dayCols.length >= 5 ? 2 : 0) +
+      (daysCol >= 0 ? 1 : 0) + (grossCol >= 0 ? 1 : 0) + (manualCol >= 0 ? 1 : 0) + (netCol >= 0 ? 1 : 0);
+    if (signalCount < 2) return null;
+
+    return {
+      row: -1,
+      codeCol: codeCol,
+      nameCol: nameCol,
+      nameHeader: nameHeader,
+      locCol: locCol,
+      explicitCardCol: explicitCardCol,
+      daysCol: daysCol,
+      grossCol: grossCol,
+      manualCol: manualCol,
+      netCol: netCol,
+      dayCols: dayCols
+    };
+  }
+
+  function isCardTotalLabel(txt) {
+    var s = cNorm(txt);
+    if (!s) return false;
+    return /^(total|grand total|g total|gtotal|sub total|subtotal|card total|net total|final total|total amt|total amount|amount total)$/.test(s) ||
+      /\bgrand\s*total\b|\bsub\s*total\b|\bcard\s*total\b/.test(s);
+  }
+
+  function detectRowBannerCard(row) {
+    if (!Array.isArray(row)) return null;
+    var nonEmpty = [];
+    for (var c = 0; c < Math.min(row.length, 15); c++) {
+      var t = cClean(row[c]);
+      if (t) nonEmpty.push(t);
+    }
+    if (!nonEmpty.length || nonEmpty.length > 3) return null;
+    for (var i = 0; i < nonEmpty.length; i++) {
+      var txt = nonEmpty[i];
+      if (txt.length > 48 || isCardTotalLabel(txt)) continue;
+      if (/^(?:card\s*(?:no\.?|number|#|-)?\s*0*\d+|c\s*[-_]?\s*0*\d+)$/i.test(txt) || /\bcard\s*(?:no\.?|number)?\s*0*\d+\b/i.test(txt)) {
+        var tag = canonicalCardTag(txt);
+        if (tag) return { tag: tag, label: txt };
+      }
+    }
+    return null;
+  }
+
+  function parseSheetCardRows(sh) {
+    var sheetName = (sh && sh.name) || 'Sheet';
+    var rows = (sh && sh.rows) || [];
+    var sheetCardTag = canonicalCardTag(sheetName);
+    var parsedRows = [];
+    var byCode = {};
+    var byName = {};
+
+    var curHdr = null;
+    var bannerTag = '';
+    var activeSection = '';
+    var lastNamed = null;
+
+    for (var r = 0; r < rows.length; r++) {
+      var row = rows[r];
+      if (!Array.isArray(row) || !row.length) {
+        lastNamed = null;
+        continue;
+      }
+
+      var maybeHdr = matchCardSheetHeader(row);
+      if (maybeHdr) {
+        maybeHdr.row = r;
+        curHdr = maybeHdr;
+        var hdrCardTag = canonicalCardTag(curHdr.nameHeader);
+        if (hdrCardTag) bannerTag = hdrCardTag;
+        activeSection = '';
+        lastNamed = null;
+        continue;
+      }
+
+      if (!curHdr) {
+        var topBanner = detectRowBannerCard(row);
+        if (topBanner) bannerTag = topBanner.tag;
+        continue;
+      }
+
+      var rawCode = curHdr.codeCol >= 0 ? cClean(row[curHdr.codeCol]) : '';
+      var rawName = curHdr.nameCol >= 0 ? cClean(row[curHdr.nameCol]) : '';
+      var locText = curHdr.locCol >= 0 ? cClean(row[curHdr.locCol]) : '';
+      var expCardText = curHdr.explicitCardCol >= 0 ? cClean(row[curHdr.explicitCardCol]) : '';
+
+      var codeKey = cKey(rawCode);
+      var daysVal = curHdr.daysCol >= 0 ? cNum(row[curHdr.daysCol]) : null;
+      var grossVal = curHdr.grossCol >= 0 ? cNum(row[curHdr.grossCol]) : null;
+      var manualVal = curHdr.manualCol >= 0 ? cNum(row[curHdr.manualCol]) : null;
+      var netVal = curHdr.netCol >= 0 ? cNum(row[curHdr.netCol]) : null;
+
+      var dailySum = 0;
+      var dailyCount = 0;
+      for (var dc = 0; dc < curHdr.dayCols.length; dc++) {
+        var dv = cNum(row[curHdr.dayCols[dc]]);
+        if (dv != null && dv >= 0 && dv <= 8) {
+          dailySum = round2(dailySum + dv);
+          dailyCount++;
+        }
+      }
+      if (daysVal == null && dailyCount > 0) daysVal = dailySum;
+
+      if (!rawCode && !rawName && !locText && daysVal == null && grossVal == null && manualVal == null && netVal == null) {
+        lastNamed = null;
+        continue;
+      }
+
+      if (isCardTotalLabel(rawName) || isCardTotalLabel(rawCode) || isCardTotalLabel(locText)) {
+        lastNamed = null;
+        continue;
+      }
+
+      // Check standalone Card banner or section row (e.g. "CARD NO 03" or "OP-TE")
+      if (!rawCode && !locText && daysVal == null && grossVal == null && manualVal == null && netVal == null && dailyCount === 0) {
+        var midBanner = detectRowBannerCard(row);
+        if (midBanner) {
+          bannerTag = midBanner.tag;
+          activeSection = '';
+          lastNamed = null;
+          continue;
+        }
+        if (rawName) {
+          activeSection = rawName;
+          lastNamed = null;
+          continue;
+        }
+      }
+
+      // Inherit code only for contiguous identical-name blank-code continuation rows
+      if (!codeKey && rawCode === '' && rawName && lastNamed && cNorm(rawName) === lastNamed.nameNorm) {
+        codeKey = lastNamed.codeKey;
+      } else if (codeKey && rawName) {
+        lastNamed = { codeKey: codeKey, nameNorm: cNorm(rawName) };
+      } else {
+        lastNamed = null;
+      }
+
+      var rowCardTag = '';
+      var cardSource = '';
+      if (expCardText) {
+        rowCardTag = extractCardTagFromCell(expCardText, true);
+        if (rowCardTag) cardSource = 'row-col';
+      }
+      if (!rowCardTag && locText) {
+        rowCardTag = extractCardTagFromCell(locText, false);
+        if (rowCardTag) cardSource = 'loc-col';
+      }
+      if (!rowCardTag) {
+        var hdrTagNow = canonicalCardTag(curHdr.nameHeader);
+        if (hdrTagNow) {
+          rowCardTag = hdrTagNow;
+          cardSource = 'header';
+        }
+      }
+      if (!rowCardTag && bannerTag) {
+        rowCardTag = bannerTag;
+        cardSource = 'banner';
+      }
+      if (!rowCardTag && sheetCardTag) {
+        rowCardTag = sheetCardTag;
+        cardSource = 'sheet-tab';
+      }
+
+      var idxEntry = parsedRows.length;
+      var recObj = {
+        sheetName: sheetName,
+        rowNo: r + 1,
+        rawCode: rawCode,
+        codeKey: codeKey,
+        rawName: rawName,
+        nameNorm: cNorm(rawName),
+        loc: locText || expCardText,
+        sectionName: activeSection,
+        cardTag: rowCardTag,
+        cardNum: cardTagNumber(rowCardTag),
+        cardLabel: rowCardTag ? formatCardLabel(rowCardTag) : ('Sheet: ' + sheetName + (activeSection ? ' · ' + activeSection : '')),
+        cardSource: cardSource || 'sheet-only',
+        days: daysVal,
+        gross: grossVal,
+        manual: manualVal,
+        net: netVal,
+        isActiveRow: Boolean((daysVal != null && daysVal > 0) || (grossVal != null && grossVal > 0) || (manualVal != null && manualVal > 0) || (netVal != null && netVal > 0))
+      };
+      parsedRows.push(recObj);
+
+      if (codeKey) {
+        if (!byCode[codeKey]) byCode[codeKey] = [];
+        byCode[codeKey].push(idxEntry);
+      }
+      if (recObj.nameNorm) {
+        var nClean = recObj.nameNorm.replace(/^(mr|mrs|ms|shri|smt|miss|late)\s+/, '').replace(/\s+ji$/, '');
+        if (!byName[recObj.nameNorm]) byName[recObj.nameNorm] = [];
+        byName[recObj.nameNorm].push(idxEntry);
+        if (nClean && nClean !== recObj.nameNorm) {
+          if (!byName[nClean]) byName[nClean] = [];
+          byName[nClean].push(idxEntry);
+        }
+      }
+    }
+
+    return { parsedRows: parsedRows, byCode: byCode, byName: byName };
+  }
+
+  function getParsedSheetCached(f, sh) {
+    if (CARD_SHEET_CACHE) {
+      var fileMap = CARD_SHEET_CACHE.get(f);
+      if (!fileMap) {
+        fileMap = {};
+        CARD_SHEET_CACHE.set(f, fileMap);
+      }
+      var sig = String((sh.rows && sh.rows.length) || 0);
+      if (fileMap[sh.name] && fileMap[sh.name].sig === sig && fileMap[sh.name].rowsRef === sh.rows) {
+        return fileMap[sh.name].parsed;
+      }
+      var parsed = parseSheetCardRows(sh);
+      fileMap[sh.name] = { sig: sig, rowsRef: sh.rows, parsed: parsed };
+      return parsed;
+    }
+    return parseSheetCardRows(sh);
+  }
+
+  function summarizeCardMovement(locations) {
+    var list = Array.isArray(locations) ? locations.slice() : [];
+    list.sort(function(a, b) {
+      var pa = a.period === 'UNDATED' ? '9999-99' : String(a.period || '9999-99');
+      var pb = b.period === 'UNDATED' ? '9999-99' : String(b.period || '9999-99');
+      if (pa !== pb) return pa.localeCompare(pb);
+      if (a.isActiveRow !== b.isActiveRow) return a.isActiveRow ? -1 : 1;
+      if (a.cardNum !== b.cardNum) return a.cardNum - b.cardNum;
+      return (a.rowNo || 0) - (b.rowNo || 0);
+    });
+
+    var cardRows = list.filter(function(item) { return Boolean(item.cardTag); });
+    var byPeriod = {};
+    var periodOrder = [];
+    cardRows.forEach(function(item) {
+      if (!byPeriod[item.period]) {
+        byPeriod[item.period] = [];
+        periodOrder.push(item.period);
+      }
+      byPeriod[item.period].push(item);
+    });
+
+    var transitions = [];
+    var sameMonthMultiCards = [];
+    var distinctCards = [];
+    var seenDistinct = {};
+
+    periodOrder.forEach(function(p) {
+      var items = byPeriod[p];
+      var activeItems = items.filter(function(x) { return x.isActiveRow; });
+      var pool = activeItems.length ? activeItems : items;
+      var uniqueTagsInMonth = [];
+      var seenM = {};
+      pool.forEach(function(x) {
+        if (!seenM[x.cardTag]) {
+          seenM[x.cardTag] = x;
+          uniqueTagsInMonth.push(x);
+        }
+      });
+
+      if (uniqueTagsInMonth.length > 1) {
+        sameMonthMultiCards.push({
+          period: p,
+          cards: uniqueTagsInMonth.map(function(x) { return x.cardLabel; }),
+          items: uniqueTagsInMonth
+        });
+      }
+
+      var rep = uniqueTagsInMonth[uniqueTagsInMonth.length - 1];
+      if (!rep) return;
+
+      uniqueTagsInMonth.forEach(function(u) {
+        if (!seenDistinct[u.cardTag]) {
+          seenDistinct[u.cardTag] = true;
+          distinctCards.push(u.cardLabel);
+        }
+      });
+
+      var prev = transitions.length ? transitions[transitions.length - 1] : null;
+      if (prev && prev.cardTag === rep.cardTag) {
+        prev.toPeriod = p;
+        prev.periods.push(p);
+        prev.latestRow = rep;
+      } else {
+        transitions.push({
+          cardTag: rep.cardTag,
+          cardLabel: rep.cardLabel,
+          fromPeriod: p,
+          toPeriod: p,
+          periods: [p],
+          latestRow: rep
+        });
+      }
+    });
+
+    var activeCardRows = cardRows.filter(function(x) { return x.isActiveRow; });
+    var latestCardRow = activeCardRows.length ? activeCardRows[activeCardRows.length - 1] : (cardRows.length ? cardRows[cardRows.length - 1] : null);
+    var latestAnyRow = list.length ? list[list.length - 1] : null;
+
+    return {
+      locations: list,
+      numberedCount: cardRows.length,
+      latestCard: latestCardRow,
+      latestAny: latestAnyRow,
+      transitions: transitions,
+      distinctCards: distinctCards,
+      hasChanged: distinctCards.length > 1,
+      sameMonthMultiCards: sameMonthMultiCards
+    };
+  }
+
+  function scanEmployeeCardLocations(rawCode, masterEmp) {
+    var normTarget = cKey(rawCode);
+    var masterCode = masterEmp ? cKey(masterEmp.emp_id || masterEmp.code || masterEmp.id) : '';
+    var targetKey = masterCode || normTarget;
+    var targetNameNorm = cNorm(masterEmp && masterEmp.name);
+    var targetNameClean = targetNameNorm.replace(/^(mr|mrs|ms|shri|smt|miss|late)\s+/, '').replace(/\s+ji$/, '');
+    var files = getAllSpreadsheetFiles();
+    var locations = [];
+    var seenLocKey = {};
+
+    files.forEach(function(f) {
+      var fName = String(f.name || f.filename || f.id || 'Unnamed File');
+      var shList = decodeFileSheets(f);
+      if (!shList.length) return;
+      var period = cInferPeriod(f, shList);
+
+      shList.forEach(function(sh) {
+        var parsed = getParsedSheetCached(f, sh);
+        var hitIndices = [];
+        if (targetKey && parsed.byCode[targetKey]) {
+          hitIndices = parsed.byCode[targetKey].slice();
+        }
+        // Safe Name fallback ONLY if code match found nothing in this sheet AND targetName >= 4 chars
+        // AND row has BLANK Emp Code (never match a row belonging to a different Emp Code!)
+        if (!hitIndices.length && targetNameNorm && targetNameNorm.length >= 4) {
+          var cand = (parsed.byName[targetNameNorm] || []).concat(
+            targetNameClean && targetNameClean !== targetNameNorm ? (parsed.byName[targetNameClean] || []) : []
+          );
+          var seenIdx = {};
+          var uniqueValid = [];
+          cand.forEach(function(idx) {
+            if (seenIdx[idx]) return;
+            seenIdx[idx] = true;
+            var rObj = parsed.parsedRows[idx];
+            if (rObj && !rObj.codeKey) uniqueValid.push(idx);
+          });
+          if (uniqueValid.length === 1) {
+            hitIndices = uniqueValid;
+          }
+        }
+
+        hitIndices.forEach(function(idx) {
+          var rec = parsed.parsedRows[idx];
+          if (!rec) return;
+          var uk = period + '::' + fName + '::' + rec.sheetName + '::' + rec.rowNo;
+          if (seenLocKey[uk]) return;
+          seenLocKey[uk] = true;
+          locations.push({
+            period: period,
+            fileName: fName,
+            sheetName: rec.sheetName,
+            rowNo: rec.rowNo,
+            empCodeInSheet: rec.rawCode || (masterEmp && masterEmp.emp_id) || rawCode,
+            empNameInSheet: rec.rawName,
+            matchedBy: (targetKey && parsed.byCode[targetKey] && parsed.byCode[targetKey].indexOf(idx) >= 0) ? 'code' : 'name',
+            cardTag: rec.cardTag,
+            cardNum: rec.cardNum,
+            cardLabel: rec.cardLabel,
+            cardSource: rec.cardSource,
+            loc: rec.loc,
+            sectionName: rec.sectionName,
+            days: rec.days,
+            gross: rec.gross,
+            manual: rec.manual,
+            net: rec.net,
+            isActiveRow: rec.isActiveRow
+          });
+        });
+      });
+    });
+
+    return summarizeCardMovement(locations);
+  }
+
   function buildEmployee360Data(rawCode) {
     var norm = normalizeCode(rawCode);
     var masterList = getMasterList();
@@ -416,16 +1180,38 @@
 
     var scanEntry = state.scanCache[norm] || null;
     var scanResult = (scanEntry && scanEntry.data) || null;
+    var allFilesNow = getAllSpreadsheetFiles();
+    var filesSigNow = getFilesSignature(allFilesNow);
+    var cardSummary = null;
+    if (state.cardCache[norm] && state.cardCache[norm].sig === filesSigNow) {
+      cardSummary = state.cardCache[norm].summary;
+    } else if (allFilesNow.length > 0) {
+      cardSummary = scanEmployeeCardLocations(displayCode || rawCode, master);
+      state.cardCache[norm] = { sig: filesSigNow, summary: cardSummary };
+    } else {
+      cardSummary = summarizeCardMovement([]);
+    }
+
     var salaryMonths = [];
     if (scanResult && Array.isArray(scanResult.months)) {
       scanResult.months.forEach(function(m) {
         if (m && Array.isArray(m.records) && m.records.length > 0 && m.status !== 'EMPLOYEE CODE NOT FOUND') {
           var r = m.records[0];
+          var matchingCards = (cardSummary && cardSummary.locations || []).filter(function(cl) {
+            return cl.period === m.period;
+          });
+          var cardLabels = [];
+          var seenCl = {};
+          matchingCards.forEach(function(cl) {
+            var lbl = cl.cardTag ? cl.cardLabel : '';
+            if (lbl && !seenCl[lbl]) { seenCl[lbl] = true; cardLabels.push(lbl); }
+          });
           salaryMonths.push({
             period: m.period,
             status: m.status,
-            fileName: r.fileName || '',
-            sheetName: r.sheetName || '',
+            fileName: r.file || r.fileName || '',
+            sheetName: r.sheet || r.sheetName || '',
+            cardText: cardLabels.join(', '),
             values: r.values || {}
           });
         }
@@ -492,14 +1278,28 @@
         detail: (l.reason || l.remarks || 'Official HR letter') + (l.signedBy ? ' · ' + l.signedBy : '')
       });
     });
+    if (cardSummary && Array.isArray(cardSummary.transitions)) {
+      for (var ti = 0; ti < cardSummary.transitions.length; ti++) {
+        var tr = cardSummary.transitions[ti];
+        var prevTr = ti > 0 ? cardSummary.transitions[ti - 1] : null;
+        var pDate = tr.fromPeriod && tr.fromPeriod !== 'UNDATED' ? tr.fromPeriod : '-';
+        timeline.push({
+          date: pDate,
+          sortTs: Date.parse((pDate !== '-' ? pDate : '1970-01') + '-20') || 0,
+          type: 'CARD_MOVE',
+          title: prevTr ? ('Card Shifted: ' + prevTr.cardLabel + ' → ' + tr.cardLabel) : ('Placed in ' + tr.cardLabel),
+          detail: (tr.latestRow ? (tr.latestRow.fileName + ' · ' + tr.latestRow.sheetName + ' (Row #' + tr.latestRow.rowNo + ')') : '')
+        });
+      }
+    }
     salaryMonths.forEach(function(sm) {
       var net = sm.values.net != null ? sm.values.net : sm.values.manual;
       timeline.push({
         date: sm.period,
         sortTs: Date.parse(sm.period + '-28') || 0,
         type: 'SALARY',
-        title: 'Salary Processed (' + sm.period + ')',
-        detail: 'Net/Manual: ' + (net != null ? formatINR(net) : '—') + (sm.fileName ? ' · ' + sm.fileName : '')
+        title: 'Salary Processed (' + sm.period + ')' + (sm.cardText ? ' · ' + sm.cardText : ''),
+        detail: 'Net/Manual: ' + (net != null ? formatINR(net) : '—') + (sm.fileName ? ' · ' + sm.fileName : '') + (sm.sheetName ? ' / ' + sm.sheetName : '')
       });
     });
 
@@ -530,6 +1330,7 @@
       salaryScanStatus: scanEntry ? scanEntry.status : 'idle',
       salaryScanResult: scanResult,
       salaryMonths: salaryMonths,
+      cardSummary: cardSummary,
       timeline: timeline
     };
   }
@@ -611,6 +1412,13 @@
     if (m.desig) metaParts.push(esc(m.desig));
     if (m.cat1 || m.cat2) metaParts.push(esc(m.cat2 || m.cat1));
     if (m.doj) metaParts.push('Joined ' + esc(m.doj) + (data.tenure ? ' (' + esc(data.tenure) + ')' : ''));
+    if (data.cardSummary && data.cardSummary.latestCard) {
+      var lc = data.cardSummary.latestCard;
+      metaParts.push(esc(lc.cardLabel) + ' (' + esc(lc.period) + ')');
+      if (data.cardSummary.hasChanged) {
+        metaParts.push('Card History: ' + esc(data.cardSummary.distinctCards.join(' → ')));
+      }
+    }
     var metaLine = metaParts.join(' · ') || 'Record synced from ERP modules';
 
     var latestMonth = data.salaryMonths.length ? data.salaryMonths[data.salaryMonths.length - 1] : null;
@@ -686,7 +1494,7 @@
     html += '    <div style="padding:10px 14px;border-bottom:1px solid #e2e8f0;display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap">';
     html += '      <div class="e360-tabs">';
     html += '        <button type="button" class="e360-tab ' + (tabKey === 'overview' ? 'active' : '') + '" onclick="' + setTabFn + '(\'overview\')">Overview &amp; Identity</button>';
-    html += '        <button type="button" class="e360-tab ' + (tabKey === 'salary' ? 'active' : '') + '" onclick="' + setTabFn + '(\'salary\')">Salary &amp; Attendance (' + data.salaryMonths.length + ')</button>';
+    html += '        <button type="button" class="e360-tab ' + (tabKey === 'salary' ? 'active' : '') + '" onclick="' + setTabFn + '(\'salary\')">Sheets, Card &amp; Salary (' + Math.max(data.salaryMonths.length, (data.cardSummary ? data.cardSummary.locations.length : 0)) + ')</button>';
     html += '        <button type="button" class="e360-tab ' + (tabKey === 'advances' ? 'active' : '') + '" onclick="' + setTabFn + '(\'advances\')">Advances &amp; Diff (' + data.advance.advances.length + ')</button>';
     html += '        <button type="button" class="e360-tab ' + (tabKey === 'docs' ? 'active' : '') + '" onclick="' + setTabFn + '(\'docs\')">Letters &amp; Docs (' + (data.letters.length + data.hrDocs.length) + ')</button>';
     html += '        <button type="button" class="e360-tab ' + (tabKey === 'timeline' ? 'active' : '') + '" onclick="' + setTabFn + '(\'timeline\')">Timeline (' + data.timeline.length + ')</button>';
@@ -771,11 +1579,100 @@
     html += kvRow('Master Gross / Basic', (m.gross || m.new_gross || m.basic) ? (formatINR(m.new_gross || m.gross || 0) + ' / Basic ' + formatINR(m.basic || 0)) : '—', true);
     html += '  </div>';
     html += '</div>';
+
+    // Sheet & Card Placement Summary on Overview
+    var cs = data.cardSummary || { locations: [], transitions: [], distinctCards: [], hasChanged: false, sameMonthMultiCards: [] };
+    html += '<div style="margin-top:16px;padding-top:14px;border-top:1px solid #e2e8f0">';
+    html += '  <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px">';
+    html += '    <h3 style="margin:0;font-size:13px;font-weight:800;color:#0f172a">Sheet &amp; Card Placement History</h3>';
+    html += '    <button type="button" class="e360-btn" style="height:28px;font-size:11px" onclick="ATPL360Profile.openTabForCurrent(\'salary\')">View All Sheet &amp; Card Rows (' + cs.locations.length + ')</button>';
+    html += '  </div>';
+    if (!cs.locations.length) {
+      html += '  <div style="font-size:12.5px;color:#64748b">No uploaded Excel sheet matches found yet for this employee.</div>';
+    } else {
+      var latestRow = cs.latestCard || cs.latestAny;
+      html += '  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px">';
+      html += '    <div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">';
+      html += '      <div style="font-size:11px;font-weight:700;color:#64748b">Latest Card / Sheet</div>';
+      html += '      <div style="font-size:14px;font-weight:800;color:#1e1b4b;margin-top:3px">' + esc(latestRow ? latestRow.cardLabel : '—') + '</div>';
+      html += '      <div style="font-size:11.5px;color:#475569;margin-top:2px">' + esc(latestRow ? (latestRow.period + ' · ' + latestRow.sheetName + ' (Row #' + latestRow.rowNo + ')') : '') + '</div>';
+      html += '    </div>';
+      html += '    <div style="padding:10px 12px;border:1px solid #e2e8f0;border-radius:8px;background:#f8fafc">';
+      html += '      <div style="font-size:11px;font-weight:700;color:#64748b">Card Movement Across Months</div>';
+      if (cs.transitions.length) {
+        var pathStr = cs.transitions.map(function(tr) {
+          var rangeLbl = tr.fromPeriod === tr.toPeriod ? tr.fromPeriod : (tr.fromPeriod + ' to ' + tr.toPeriod);
+          return tr.cardLabel + ' (' + rangeLbl + ')';
+        }).join('  →  ');
+        html += '    <div style="font-size:13px;font-weight:800;color:' + (cs.hasChanged ? '#b45309' : '#15803d') + ';margin-top:3px">' + (cs.hasChanged ? ('Card Changed: ' + esc(cs.distinctCards.join(' → '))) : ('Consistent: ' + esc(cs.distinctCards[0]))) + '</div>';
+        html += '    <div style="font-size:11.5px;color:#475569;margin-top:2px">' + esc(pathStr) + '</div>';
+      } else {
+        html += '    <div style="font-size:13px;font-weight:700;color:#334155;margin-top:3px">Found in ' + cs.locations.length + ' non-card sheet rows</div>';
+        html += '    <div style="font-size:11.5px;color:#64748b;margin-top:2px">' + esc(latestRow ? latestRow.fileName : '') + '</div>';
+      }
+      if (cs.sameMonthMultiCards.length) {
+        html += '    <div style="font-size:11px;font-weight:700;color:#dc2626;margin-top:3px">Multi-Card Month: ' + esc(cs.sameMonthMultiCards.map(function(m) { return m.period + ' (' + m.cards.join(' + ') + ')'; }).join(', ')) + '</div>';
+      }
+      html += '    </div>';
+      html += '  </div>';
+    }
+    html += '</div>';
     return html;
   }
 
   function renderSalaryTab(data) {
     var html = '';
+    var cs = data.cardSummary || { locations: [], transitions: [], distinctCards: [], hasChanged: false, sameMonthMultiCards: [] };
+
+    // 1. Sheet & Card Placement Ledger (Every File, Sheet, Card No., Row #)
+    html += '<div style="margin-bottom:18px;padding-bottom:16px;border-bottom:1px solid #e2e8f0">';
+    html += '  <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:10px">';
+    html += '    <div>';
+    html += '      <h3 style="margin:0;font-size:13.5px;font-weight:800;color:#0f172a">Sheet &amp; Card Placement Ledger (' + cs.locations.length + ' matches)</h3>';
+    if (cs.transitions.length) {
+      html += '    <div style="font-size:12px;font-weight:700;color:' + (cs.hasChanged ? '#b45309' : '#15803d') + ';margin-top:2px">' + (cs.hasChanged ? ('Card Movement Detected: ' + esc(cs.distinctCards.join(' → '))) : ('Consistent Card: ' + esc(cs.distinctCards[0]))) + '</div>';
+    }
+    html += '    </div>';
+    html += '    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">';
+    if (cs.locations.length > 1) {
+      html += '    <button type="button" class="e360-btn" style="height:30px;font-size:11.5px" onclick="ATPL360Profile.toggleCardChangesOnly()">' + (state.cardChangesOnly ? 'Show All Rows' : 'Show Card Shifts Only') + '</button>';
+    }
+    html += '      <button type="button" class="e360-btn" style="height:30px;font-size:11.5px" onclick="ATPL360Profile.rescanSalary(' + jsAttr(data.empCode) + ')">Rescan All Sheets</button>';
+    html += '    </div>';
+    html += '  </div>';
+    if (!cs.locations.length) {
+      html += '  <div style="font-size:12.5px;color:#64748b;padding:8px 0">No matching rows found in uploaded Excel workbooks.</div>';
+    } else {
+      var rowsToShow = cs.locations.slice().reverse();
+      if (state.cardChangesOnly && cs.transitions.length) {
+        var keyRows = {};
+        cs.transitions.forEach(function(tr) {
+          if (tr.latestRow) keyRows[tr.latestRow.period + '::' + tr.latestRow.fileName + '::' + tr.latestRow.sheetName + '::' + tr.latestRow.rowNo] = true;
+        });
+        rowsToShow = rowsToShow.filter(function(r) {
+          return keyRows[r.period + '::' + r.fileName + '::' + r.sheetName + '::' + r.rowNo];
+        });
+      }
+      html += '  <div style="overflow-x:auto"><table class="e360-tbl"><thead><tr>' +
+        '<th>Month</th><th>Card No.</th><th>Sheet Tab</th><th>Excel File</th><th>Loc / Section</th><th style="text-align:right">Row #</th><th style="text-align:right">Days / Hazri</th><th style="text-align:right">Pay / Total</th>' +
+        '</tr></thead><tbody>';
+      rowsToShow.forEach(function(locRow) {
+        var payVal = locRow.net != null ? locRow.net : (locRow.manual != null ? locRow.manual : locRow.gross);
+        html += '<tr>' +
+          '<td class="e360-tabular" style="font-weight:700">' + esc(locRow.period) + '</td>' +
+          '<td style="font-weight:800;color:' + (locRow.cardTag ? '#4338ca' : '#475569') + '">' + esc(locRow.cardLabel) + '</td>' +
+          '<td style="font-weight:600;color:#0f172a">' + esc(locRow.sheetName) + '</td>' +
+          '<td style="color:#475569">' + esc(locRow.fileName) + '</td>' +
+          '<td style="color:#64748b">' + esc([locRow.loc, locRow.sectionName].filter(Boolean).join(' · ') || '—') + '</td>' +
+          '<td class="e360-tabular" style="text-align:right;color:#475569">#' + locRow.rowNo + '</td>' +
+          '<td class="e360-tabular" style="text-align:right;font-weight:700;color:' + (locRow.isActiveRow ? '#0f172a' : '#94a3b8') + '">' + (locRow.days != null ? locRow.days : '—') + '</td>' +
+          '<td class="e360-tabular" style="text-align:right;font-weight:700">' + (payVal != null ? formatINR(payVal) : '—') + '</td>' +
+          '</tr>';
+      });
+      html += '</tbody></table></div>';
+    }
+    html += '</div>';
+
     if (data.salaryScanStatus === 'loading') {
       html += '<div style="padding:18px 0;color:#475569;font-size:13px">Scanning uploaded salary &amp; compliance sheets for <strong>' + esc(data.empCode) + '</strong>...</div>';
     } else if (!data.salaryMonths.length) {
@@ -790,14 +1687,14 @@
       html += '  <button type="button" class="e360-btn" style="height:30px;font-size:11.5px" onclick="ATPL360Profile.rescanSalary(' + jsAttr(data.empCode) + ')">Rescan</button>';
       html += '</div>';
       html += '<div style="overflow-x:auto"><table class="e360-tbl"><thead><tr>' +
-        '<th>Month</th><th>File / Sheet</th><th style="text-align:right">Basic</th><th style="text-align:right">Gross</th><th style="text-align:right">PF</th><th style="text-align:right">ESIC</th><th style="text-align:right">Adv Cut</th><th style="text-align:right">Net / Manual</th>' +
+        '<th>Month</th><th>File / Sheet / Card</th><th style="text-align:right">Basic</th><th style="text-align:right">Gross</th><th style="text-align:right">PF</th><th style="text-align:right">ESIC</th><th style="text-align:right">Adv Cut</th><th style="text-align:right">Net / Manual</th>' +
         '</tr></thead><tbody>';
       data.salaryMonths.slice().reverse().forEach(function(sm) {
         var v = sm.values || {};
         var netVal = v.net != null ? v.net : v.manual;
         html += '<tr>' +
           '<td class="e360-tabular" style="font-weight:700">' + esc(sm.period) + '</td>' +
-          '<td style="color:#475569">' + esc(sm.fileName || '—') + (sm.sheetName ? ' · ' + esc(sm.sheetName) : '') + '</td>' +
+          '<td style="color:#475569">' + esc(sm.fileName || '—') + (sm.sheetName ? ' · ' + esc(sm.sheetName) : '') + (sm.cardText ? ' · <strong style="color:#4338ca">' + esc(sm.cardText) + '</strong>' : '') + '</td>' +
           '<td class="e360-tabular" style="text-align:right">' + (v.basic != null ? formatINR(v.basic) : '—') + '</td>' +
           '<td class="e360-tabular" style="text-align:right">' + (v.gross != null ? formatINR(v.gross) : '—') + '</td>' +
           '<td class="e360-tabular" style="text-align:right">' + (v.pf != null ? formatINR(v.pf) : '—') + '</td>' +
@@ -1168,6 +2065,8 @@
       'Status: ' + (d.leftFlag ? ('Left' + (m.dol ? ' (' + m.dol + ')' : '')) : 'Active'),
       'Dept / Desig: ' + ([m.dept, m.desig].filter(Boolean).join(' · ') || '—'),
       'DOJ: ' + (m.doj || '—') + (d.tenure ? ' (' + d.tenure + ')' : ''),
+      'Current Card / Sheet: ' + (d.cardSummary && d.cardSummary.latestCard ? (d.cardSummary.latestCard.cardLabel + ' (' + d.cardSummary.latestCard.period + ' · ' + d.cardSummary.latestCard.sheetName + ' #' + d.cardSummary.latestCard.rowNo + ')') : '—'),
+      'Card History: ' + (d.cardSummary && d.cardSummary.distinctCards.length ? d.cardSummary.distinctCards.join(' -> ') : '—'),
       'PF: ' + (d.pfNo || 'Missing') + ' | ESIC: ' + (d.esicNo || 'Missing'),
       'Bank: ' + (d.bankName || '—') + ' | A/C: ' + (d.bankAc || 'Missing') + ' | IFSC: ' + (d.bankIfsc || '—'),
       'Advance Disbursed: ' + formatINR(d.advance.totalGiven) + ' | Recovered: ' + formatINR(d.advance.totalRecovered) + ' | Balance: ' + formatINR(d.advance.totalOutstanding),
@@ -1328,9 +2227,21 @@
       renderActiveViews();
     },
     rescanSalary: function(empCode) {
+      var n = normalizeCode(empCode);
+      if (n && state.cardCache[n]) delete state.cardCache[n];
       triggerSalaryScan(empCode, true);
       renderActiveViews();
     },
+    toggleCardChangesOnly: function() {
+      state.cardChangesOnly = !state.cardChangesOnly;
+      renderActiveViews();
+    },
+    openTabForCurrent: function(tab) {
+      if (state.drawerOpen) state.drawerTab = tab || 'overview';
+      else state.activeTab = tab || 'overview';
+      renderActiveViews();
+    },
+    scanEmployeeCardLocations: scanEmployeeCardLocations,
     copySummary: copySummary,
     printProfile: printProfile,
     jumpToAdvance: jumpToAdvance,

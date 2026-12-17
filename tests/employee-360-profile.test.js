@@ -281,3 +281,94 @@ test('Directory filters, drawer open/close, Escape handling, Aadhaar toggle, cop
   assert.equal(getStateMeta().printed, true);
   assert.ok(bodyClasses.has('e360-printing'));
 });
+
+test('Tracks exact Sheet & Card placement and Card movement (Card No. 01 -> Card No. 03) across stacked, tab, banner & loc sheets', () => {
+  const { win, els, getStateMeta } = createEnv();
+
+  win.FILES = [
+    // Oct 2026: Tab-level Card No. 01 + non-card Main Sheet
+    {
+      name: 'Mam_Oct_2026.xlsx',
+      sheets: {
+        'CARD NO 1': [
+          ['Emp Code', 'Emp Name', '1', '2', '3', '4', '5', 'Paid Days', 'Total'],
+          ['25006', 'BHAGIRATH NAYAK', 1, 1, 1, 1, 1, 25, 18500],
+          ['', 'CARD TOTAL', '', '', '', '', '', 25, 18500]
+        ],
+        'Main Sheet': [
+          ['Emp Code', 'Emp Name', 'Paid Days', 'Gross', 'Net Payable'],
+          ['25006', 'BHAGIRATH NAYAK', 25, 22000, 19800]
+        ]
+      }
+    },
+    // Nov 2026: Combined sheet with stacked CARD NO 01 (0-day old row) + CARD NO 03 (27-day active row)
+    // plus a different employee with same name on different code (must NOT cross-match!)
+    {
+      name: 'Manisha_Mam_Nov_2026.xlsx',
+      sheets: {
+        'Manisha Mam': [
+          ['CODE', 'CARD NO 01', 'LOCTATION', '1', '2', '3', '4', '5', 'TOTAL'],
+          ['25006', 'BHAGIRATH NAYAK', '', 0, 0, 0, 0, 0, 0],
+          ['99901', 'BHAGIRATH NAYAK', '', 1, 1, 1, 1, 1, 12000],
+          ['', 'Sub Total', '', '', '', '', '', '', 12000],
+          ['CODE', 'CARD NO 03', 'LOCTATION', '1', '2', '3', '4', '5', 'TOTAL'],
+          ['025006', 'BHAGIRATH NAYAK', '', 1, 1, 1, 1, 1, 21000],
+          ['', 'Grand Total', '', '', '', '', '', '', 21000]
+        ]
+      }
+    },
+    // Dec 2026: Standalone Card banner + explicit C-03 Location column
+    {
+      name: 'ERP_Attendance_Dec_2026.xlsx',
+      sheets: {
+        'Attendance': [
+          ['EMP CODE', 'EMP NAME', 'LOCTATION', '1', '2', '3', '4', '5', 'PAID DAYS'],
+          ['CARD NO 02', '', '', '', '', '', '', '', ''],
+          ['25007', 'OTHER WORKER', 'C-02', 1, 1, 1, 1, 1, 26],
+          ['25006', 'BHAGIRATH NAYAK', 'C-03', 1, 1, 1, 1, 1, 26]
+        ]
+      }
+    }
+  ];
+
+  // Clear cache and build 360 profile
+  const d = win.ATPL360Profile.buildEmployee360Data('25006');
+  assert.ok(d.cardSummary, 'cardSummary must exist');
+  assert.equal(d.cardSummary.hasChanged, true, 'Must detect Card change from 01 to 03');
+  assert.deepEqual(Array.from(d.cardSummary.distinctCards), ['Card No. 01', 'Card No. 03']);
+  assert.equal(d.cardSummary.latestCard.cardLabel, 'Card No. 03');
+  assert.equal(d.cardSummary.latestCard.period, '2026-12');
+  assert.equal(d.cardSummary.latestCard.sheetName, 'Attendance');
+  assert.equal(d.cardSummary.latestCard.rowNo, 4);
+
+  // Check Nov 2026 picked active Card No. 03 over 0-day Card No. 01 and ignored 99901 same-name collision
+  const novRows = d.cardSummary.locations.filter((x) => x.period === '2026-11');
+  assert.equal(novRows.length, 2, 'Should find exact 2 rows for 25006 in Nov 2026 (0-day C-01 + active C-03), NOT 99901');
+  const novActive = novRows.find((x) => x.isActiveRow);
+  assert.equal(novActive.cardLabel, 'Card No. 03');
+  assert.equal(novActive.rowNo, 6);
+
+  // Transitions must accurately show Card No. 01 (2026-10) -> Card No. 03 (2026-11 to 2026-12)
+  assert.equal(d.cardSummary.transitions.length, 2);
+  assert.equal(d.cardSummary.transitions[0].cardLabel, 'Card No. 01');
+  assert.equal(d.cardSummary.transitions[0].fromPeriod, '2026-10');
+  assert.equal(d.cardSummary.transitions[1].cardLabel, 'Card No. 03');
+  assert.equal(d.cardSummary.transitions[1].fromPeriod, '2026-11');
+  assert.equal(d.cardSummary.transitions[1].toPeriod, '2026-12');
+
+  // UI renders Sheet & Card info on Overview and Salary tab + Timeline + Copy Summary
+  win.ATPL360Profile.openPage('25006');
+  assert.ok(els.emp360Container.innerHTML.includes('Card No. 03'), 'Overview must show latest Card No. 03');
+  assert.ok(els.emp360Container.innerHTML.includes('Card Changed: Card No. 01 → Card No. 03'), 'Overview must show transition path');
+
+  win.ATPL360Profile.setPageTab('salary');
+  assert.ok(els.emp360Container.innerHTML.includes('Sheet &amp; Card Placement Ledger (5 matches)'), 'Salary tab must list all 5 sheet/card matches');
+  assert.ok(els.emp360Container.innerHTML.includes('Manisha_Mam_Nov_2026.xlsx'), 'Must display Excel filename');
+  assert.ok(els.emp360Container.innerHTML.includes('#6'), 'Must display exact row number #6');
+
+  win.ATPL360Profile.setPageTab('timeline');
+  assert.ok(els.emp360Container.innerHTML.includes('Card Shifted: Card No. 01 → Card No. 03'), 'Timeline must record Card shift');
+
+  win.ATPL360Profile.copySummary('25006');
+  assert.ok(getStateMeta().copiedText.includes('Card No. 01 -> Card No. 03'));
+});
