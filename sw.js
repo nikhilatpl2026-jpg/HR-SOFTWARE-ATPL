@@ -1,5 +1,5 @@
 // ATPL Service Worker - Cache Busting Auto-Update
-const CACHE_NAME = 'atpl-cache-v20261216-v32';
+const CACHE_NAME = 'atpl-cache-v20261218-v33';
 
 self.addEventListener('install', (e) => {
   self.skipWaiting();

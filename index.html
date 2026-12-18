@@ -1064,6 +1064,58 @@ td.blank-val { color: var(--muted); font-style: italic; }
 .new-joiner-row td { background: var(--purple-l) !important; }
 .new-joiner-row:hover td { background: var(--purple-b) !important; }
 
+/* SALARY AUDIT ISOLATED UPLOAD */
+.audit-upload-wrap { display: flex; gap: 10px; align-items: stretch; flex-wrap: wrap; margin-bottom: 10px; }
+.audit-dropzone {
+  flex: 1; min-width: 240px; position: relative; cursor: pointer;
+  border: 2px dashed #818cf8; border-radius: 10px; padding: 10px 14px;
+  background: #f5f3ff; display: flex; align-items: center; gap: 10px;
+  transition: all .18s ease;
+}
+.audit-dropzone:hover, .audit-dropzone.over { border-color: #4f46e5; background: #e0e7ff; }
+.audit-dropzone input[type="file"] {
+  position: absolute; inset: 0; opacity: 0; cursor: pointer; width: 100%; height: 100%;
+}
+.audit-dz-title { font-size: 12px; font-weight: 700; color: #1e1b4b; }
+.audit-dz-sub { font-size: 10px; color: #475569; margin-top: 2px; }
+.audit-saved-pick {
+  display: flex; align-items: center; gap: 6px; padding: 8px 10px;
+  background: #f8fafc; border: 1px solid #cbd5e1; border-radius: 10px; flex-wrap: wrap;
+}
+.audit-files-bar {
+  display: none; flex-wrap: wrap; align-items: center; gap: 6px;
+  margin-bottom: 10px; padding: 7px 10px;
+  background: #f0fdf4; border: 1px solid #bbf7d0; border-radius: 9px;
+}
+.audit-files-bar.has-files { display: flex; }
+.audit-iso-tag {
+  font-size: 10px; font-weight: 700; color: #15803d;
+  background: #dcfce7; padding: 3px 8px; border-radius: 999px; white-space: nowrap;
+}
+.audit-file-chip {
+  display: inline-flex; align-items: center; gap: 6px;
+  background: #ffffff; border: 1px solid #cbd5e1; border-radius: 999px;
+  padding: 4px 10px; font-size: 11px; font-weight: 600; color: #0f172a;
+}
+.audit-file-chip small { color: #64748b; font-weight: 600; font-size: 10px; }
+.audit-chip-rm {
+  border: none; background: transparent; color: #dc2626; cursor: pointer;
+  font-weight: 800; font-size: 12px; line-height: 1; padding: 0 2px;
+}
+.audit-clear-btn {
+  margin-left: auto; padding: 4px 9px; border-radius: 7px;
+  border: 1px solid #fecaca; background: #fef2f2; color: #dc2626;
+  font-size: 10px; font-weight: 700; cursor: pointer;
+}
+.audit-hint-pill {
+  font-size: 11px; color: #475569; font-weight: 600; margin-left: auto;
+}
+@media (max-width: 768px) {
+  .audit-upload-wrap { flex-direction: column; }
+  .audit-saved-pick { width: 100%; }
+  .audit-hint-pill { margin-left: 0; width: 100%; }
+}
+
 /* ── DOL PAGE ─────────────────────────────── */
 .file-order-bar {
   padding: 8px 18px; border-bottom: 1px solid var(--border);
@@ -3872,7 +3924,24 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
     <div class="page" id="page-audit">
       <div class="page-top">
         <div class="page-title">🔍 Salary Formula Audit</div>
-        <div class="page-sub">Month select karo → Scan karo → Galat cells RED highlight ho kar download honge</div>
+        <div class="page-sub">Yahan sirf Salary Audit ke liye Attendance / Salary Sheet upload karo (All Files me save nahi hogi) → Month select karo → Scan Karo</div>
+        <div class="audit-upload-wrap" id="auditUploadBox">
+          <div class="audit-dropzone" id="auditDropZone">
+            <input type="file" id="auditFileInput" accept=".xlsx,.xls,.csv,.xlsm,.xlsb,.ods" multiple>
+            <div style="font-size:22px;line-height:1">📂</div>
+            <div>
+              <div class="audit-dz-title">Attendance / Salary Sheet yahan drop karo ya click karke upload karo</div>
+              <div class="audit-dz-sub">.xlsx · .xls · .csv · 🔒 Sirf Salary Audit ke liye — All Files me upload nahi hogi</div>
+            </div>
+          </div>
+          <div class="audit-saved-pick">
+            <select class="month-sel" id="auditSavedPickSel" style="max-width:230px" title="Optional: All Files me se ek file audit ke liye add karein">
+              <option value="">-- Ya All Files se ek sheet chuno (optional) --</option>
+            </select>
+            <button type="button" class="action-btn blue-btn" id="auditPickSavedBtn" onclick="auditUseSavedFile()" style="padding:6px 12px;font-size:11px">+ Add</button>
+          </div>
+        </div>
+        <div class="audit-files-bar" id="auditFilesBar"></div>
         <div class="month-row">
           <select class="month-sel" id="monthSel" onchange="updDays()">
             <option value="1">January (31 din)</option>
@@ -3891,15 +3960,16 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
           </select>
           <div class="days-badge" id="daysBadge">Correct Divisor: /28</div>
           <button class="action-btn red-btn" onclick="runAudit()">🔍 Scan Karo</button>
+          <span class="audit-hint-pill" id="auditFileHint">Koi audit sheet upload nahi hui</span>
         </div>
       </div>
       <div class="results-scroll" id="auditResults">
         <div class="empty">
           <div class="empty-ico">🔍</div>
           <div class="empty-txt">
-            File upload karo → Month select karo → <strong>Scan Karo</strong><br><br>
-            Software har sheet ke har formula ko check karega<br>
-            Galat divisor wale cells RED highlight honge download mein
+            Upar <strong>Attendance / Salary Sheet</strong> upload karo → Month select karo → <strong>Scan Karo</strong><br><br>
+            Ye sheet sirf <strong>Salary Audit</strong> me scan hogi — <strong>All Files</strong> me mix ya save nahi hogi.<br>
+            Har sheet ke har formula ka month-days divisor check hokar exact error list download hogi.
           </div>
         </div>
       </div>
@@ -5505,6 +5575,8 @@ try {
   });
 } catch(_) { window.FILES = FILES; }
 var RES_WB = null, AUDIT_WB = null, DOL_WB = null, FF_WB = null, NJ_WB = null, SYNC_WB = null;
+var AUDIT_FILES = [];
+window.AUDIT_FILES = AUDIT_FILES;
 var SYNC_FEB_WB = null, SYNC_MAR_WB = null, SYNC_MASTER_WB = null;
 var CHANGES = 0;
 var DOL_RESULTS = [];
@@ -5965,6 +6037,7 @@ function renderFiles() {
     }).join('');
   }
   if (typeof updFOTags === 'function') updFOTags();
+  if (typeof auditRefreshSavedPicker === 'function') auditRefreshSavedPicker();
 }
 window.renderFiles = renderFiles;
 
@@ -7074,84 +7147,527 @@ function cmdPreview() {
 // ═══════════════════════════════════════════════════════════════
 // SALARY AUDIT
 // ═══════════════════════════════════════════════════════════════
-function runAudit() {
-  if(!FILES.length){alert('Pehle file upload karo!');return;}
-  var sel=document.getElementById('monthSel').value, correctD=MONTH_DAYS[sel]||28;
-  var mNames={'1':'January','2':'February','2L':'Feb (Leap)','3':'March','4':'April','5':'May','6':'June','7':'July','8':'August','9':'September','10':'October','11':'November','12':'December'};
-  var mName=mNames[sel]||'Month';
-  document.getElementById('auditResults').innerHTML='<div class="empty"><div class="empty-ico">⏳</div><div class="empty-txt">Scan ho raha hai...</div></div>';
-  setTimeout(function(){
-    var errors=[];
-    FILES.forEach(function(f){
-      f.wb.SheetNames.forEach(function(sn){
-        var ws=f.wb.Sheets[sn];
-        if(!ws['!ref'])return;
-        var range=XLSX.utils.decode_range(ws['!ref']);
-        for(var R=range.s.r;R<=range.e.r;R++){
-          for(var C=range.s.c;C<=range.e.c;C++){
-            var addr=XLSX.utils.encode_cell({r:R,c:C}),cell=ws[addr];
-            if(!cell||!cell.f)continue;
-            var formula='='+cell.f;
-            var ms=formula.match(/\/(\d{2,3})\b/g);
-            if(!ms)continue;
-            ms.forEach(function(m){
-              var d=parseInt(m.slice(1));
-              if(d<28||d>31)return;
-              if(d!==correctD){
-                var nCell=ws[XLSX.utils.encode_cell({r:R,c:1})];
-                var name=nCell?String(nCell.v||'?'):'?';
-                errors.push({file:f.name,sheet:sn,cell:addr,row:R+1,name:name,formula:formula,wrong:d,correct:correctD,correctF:formula.replace(new RegExp('/'+d+'\\b','g'),'/'+correctD)});
-              }
+function auditEscHtml(v) {
+  return String(v == null ? '' : v).replace(/[&<>"']/g, function(ch) {
+    return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+  });
+}
+
+function auditStripQuotedLiterals(formula) {
+  return String(formula || '')
+    .replace(/"(?:[^"]|"")*"/g, '""')
+    .replace(/'(?:[^']|'')*'/g, "''");
+}
+
+function auditReplaceDivisorOutsideQuotes(formula, wrongList, correctD) {
+  var src = String(formula || '');
+  if (!wrongList || !wrongList.length) return src;
+  var out = '';
+  var i = 0;
+  var quote = '';
+  var buf = '';
+  function flushBuf() {
+    if (!buf) return;
+    var seg = buf;
+    for (var wi = 0; wi < wrongList.length; wi++) {
+      seg = seg.replace(new RegExp('/' + wrongList[wi] + '\\b', 'g'), '/' + correctD);
+    }
+    out += seg;
+    buf = '';
+  }
+  while (i < src.length) {
+    var ch = src[i];
+    if (!quote) {
+      if (ch === '"' || ch === "'") {
+        flushBuf();
+        quote = ch;
+        out += ch;
+      } else {
+        buf += ch;
+      }
+    } else {
+      out += ch;
+      if (ch === quote) {
+        if (src[i + 1] === quote) {
+          out += src[i + 1];
+          i++;
+        } else {
+          quote = '';
+        }
+      }
+    }
+    i++;
+  }
+  flushBuf();
+  return out;
+}
+
+function auditFindNameCol(ws, range) {
+  if (!ws || !range) return -1;
+  var maxR = Math.min(range.e.r, range.s.r + 15);
+  var bestCol = -1;
+  for (var R = range.s.r; R <= maxR; R++) {
+    for (var C = range.s.c; C <= Math.min(range.e.c, range.s.c + 20); C++) {
+      var cell = ws[XLSX.utils.encode_cell({ r: R, c: C })];
+      if (!cell || cell.v == null) continue;
+      var txt = String(cell.v).trim().toLowerCase().replace(/\s+/g, ' ');
+      if (!txt || txt.length > 40) continue;
+      if (/(father|husband|mother|spouse|company|bank|sheet|file|dept|department|father's|mother's)/.test(txt)) continue;
+      if (/^(emp(loyee)?\s*name|worker\s*name|staff\s*name|full\s*name|labour\s*name|name)$/.test(txt)) {
+        return C;
+      }
+      if (bestCol < 0 && /\bname\b/.test(txt) && !/\b(user|file|sheet|company|bank|dept)\b/.test(txt)) {
+        bestCol = C;
+      }
+    }
+  }
+  return bestCol;
+}
+
+function auditResolveEmpName(ws, range, rowIdx, nameCol) {
+  if (!ws || !range) return 'Row ' + (rowIdx + 1);
+  if (nameCol >= 0) {
+    var dc = ws[XLSX.utils.encode_cell({ r: rowIdx, c: nameCol })];
+    if (dc && dc.v != null && String(dc.v).trim()) {
+      return String(dc.v).trim();
+    }
+  }
+  var c1 = ws[XLSX.utils.encode_cell({ r: rowIdx, c: 1 })];
+  if (c1 && c1.v != null && String(c1.v).trim() && !/^\d+(\.0+)?$/.test(String(c1.v).trim())) {
+    return String(c1.v).trim();
+  }
+  var maxScanC = Math.min(range.e.c, 5);
+  for (var c = range.s.c; c <= maxScanC; c++) {
+    var cc = ws[XLSX.utils.encode_cell({ r: rowIdx, c: c })];
+    if (!cc || cc.v == null || cc.f) continue;
+    var s = String(cc.v).trim();
+    if (!s || /^\d+(\.0+)?$/.test(s)) continue;
+    return s;
+  }
+  if (c1 && c1.v != null && String(c1.v).trim()) return String(c1.v).trim();
+  return 'Row ' + (rowIdx + 1);
+}
+
+function auditDetectMonthFromName(nameText) {
+  var s = String(nameText || '').toLowerCase();
+  if (!s) return '';
+  var rules = [
+    ['1', /(?:^|[^a-z])(january|jan)(?:[^a-z]|$)/i],
+    ['2', /(?:^|[^a-z])(february|feb)(?:[^a-z]|$)/i],
+    ['3', /(?:^|[^a-z])(march|mar)(?:[^a-z]|$)/i],
+    ['4', /(?:^|[^a-z])(april|apr)(?:[^a-z]|$)/i],
+    ['5', /(?:^|[^a-z])may(?:[^a-z]|$)/i],
+    ['6', /(?:^|[^a-z])(june|jun)(?:[^a-z]|$)/i],
+    ['7', /(?:^|[^a-z])(july|jul)(?:[^a-z]|$)/i],
+    ['8', /(?:^|[^a-z])(august|aug)(?:[^a-z]|$)/i],
+    ['9', /(?:^|[^a-z])(september|sept|sep)(?:[^a-z]|$)/i],
+    ['10', /(?:^|[^a-z])(october|oct)(?:[^a-z]|$)/i],
+    ['11', /(?:^|[^a-z])(november|nov)(?:[^a-z]|$)/i],
+    ['12', /(?:^|[^a-z])(december|dec)(?:[^a-z]|$)/i]
+  ];
+  for (var i = 0; i < rules.length; i++) {
+    if (rules[i][1].test(s)) {
+      var val = rules[i][0];
+      if (val === '2') {
+        var ym = s.match(/20\d{2}/);
+        if (ym) {
+          var yr = parseInt(ym[0], 10);
+          if (yr % 4 === 0 && (yr % 100 !== 0 || yr % 400 === 0)) return '2L';
+        }
+      }
+      return val;
+    }
+  }
+  return '';
+}
+
+function auditScanWorkbooks(auditFiles, correctD) {
+  var list = Array.isArray(auditFiles) ? auditFiles : [];
+  var errors = [];
+  var totalF = 0;
+  list.forEach(function(f) {
+    if (!f || !f.wb || !Array.isArray(f.wb.SheetNames)) return;
+    f.wb.SheetNames.forEach(function(sn) {
+      var ws = f.wb.Sheets[sn];
+      if (!ws || !ws['!ref']) return;
+      var range = XLSX.utils.decode_range(ws['!ref']);
+      var nameCol = auditFindNameCol(ws, range);
+      for (var R = range.s.r; R <= range.e.r; R++) {
+        for (var C = range.s.c; C <= range.e.c; C++) {
+          var addr = XLSX.utils.encode_cell({ r: R, c: C });
+          var cell = ws[addr];
+          if (!cell || !cell.f) continue;
+          var formula = '=' + cell.f;
+          var cleanFormula = auditStripQuotedLiterals(formula);
+          var ms = cleanFormula.match(/\/(\d{2,3})\b/g);
+          if (!ms) continue;
+          var dayDivs = [];
+          var wrongDivs = [];
+          for (var mi = 0; mi < ms.length; mi++) {
+            var d = parseInt(ms[mi].slice(1), 10);
+            if (d < 28 || d > 31) continue;
+            if (dayDivs.indexOf(d) < 0) dayDivs.push(d);
+            if (d !== correctD && wrongDivs.indexOf(d) < 0) wrongDivs.push(d);
+          }
+          if (!dayDivs.length) continue;
+          totalF++;
+          if (wrongDivs.length > 0) {
+            var name = auditResolveEmpName(ws, range, R, nameCol);
+            var fixedF = auditReplaceDivisorOutsideQuotes(formula, wrongDivs, correctD);
+            errors.push({
+              file: f.name,
+              sheet: sn,
+              cell: addr,
+              row: R + 1,
+              name: name,
+              formula: formula,
+              wrong: wrongDivs[0],
+              wrongList: wrongDivs,
+              correct: correctD,
+              correctF: fixedF
             });
           }
         }
-      });
+      }
     });
-    var badge=document.getElementById('auditBadge');
-    badge.textContent=errors.length; badge.classList.toggle('show',errors.length>0);
-    renderAudit(errors,correctD,mName);
-    if(errors.length>0)buildAuditWB(errors,correctD,mName);
-  },150);
+  });
+  return { errors: errors, totalF: totalF };
 }
 
-function renderAudit(errors,correctD,mName) {
-  var bySheet={};
-  errors.forEach(function(e){var k=e.file+' → '+e.sheet;if(!bySheet[k])bySheet[k]=[];bySheet[k].push(e);});
-  var totalF=0;FILES.forEach(function(f){f.wb.SheetNames.forEach(function(sn){var ws=f.wb.Sheets[sn];if(!ws['!ref'])return;var rng=XLSX.utils.decode_range(ws['!ref']);for(var R=rng.s.r;R<=rng.e.r;R++)for(var C=rng.s.c;C<=rng.e.c;C++){var cell=ws[XLSX.utils.encode_cell({r:R,c:C})];if(cell&&cell.f&&cell.f.match(/\/(\d{2,3})\b/))totalF++;}});});
-  var html='<div class="cards">';
-  html+='<div class="card '+(errors.length>0?'danger':'safe')+'"><div class="card-val">'+errors.length+'</div><div class="card-lbl">Errors Found</div></div>';
-  html+='<div class="card safe"><div class="card-val">'+(totalF-errors.length)+'</div><div class="card-lbl">Correct</div></div>';
-  html+='<div class="card info"><div class="card-val">'+totalF+'</div><div class="card-lbl">Scanned</div></div>';
-  html+='<div class="card warn"><div class="card-val">/'+correctD+'</div><div class="card-lbl">Correct Divisor</div></div>';
-  html+='</div>';
-  if(errors.length===0){
-    html+='<div class="empty" style="min-height:160px"><div class="empty-ico">✅</div><div class="empty-txt"><strong style="color:var(--green);font-size:15px">Sab Sahi Hai!</strong><br>'+totalF+' formulas scan hue — sabka divisor /'+correctD+' sahi.</div></div>';
-  } else {
-    html+='<div style="padding:8px 12px;background:var(--red-l);border:1px solid var(--red-b);border-radius:8px;font-size:11px;color:var(--red);font-weight:600;margin-bottom:12px">⚠️ '+errors.length+' GALAT FORMULA | '+mName+' = '+correctD+' din</div>';
-    Object.keys(bySheet).forEach(function(key){
-      var errs=bySheet[key];
-      html+='<div class="audit-block"><div class="audit-block-title">📋 '+key+' <span class="a-badge err">❌ '+errs.length+'</span></div>';
-      html+='<table class="atable"><thead><tr><th>#</th><th>Employee</th><th>Cell</th><th>Galat ❌</th><th>Sahi ✅</th><th>Fix</th></tr></thead><tbody>';
-      errs.forEach(function(e,i){
-        html+='<tr><td>'+(i+1)+'</td><td class="emp-name">'+e.name+'</td><td class="cell-ref">'+e.cell+'</td>';
-        html+='<td class="wrong-f">'+e.formula+'</td><td class="right-f">'+e.correctF+'</td>';
-        html+='<td>/'+e.wrong+' → /'+e.correct+'</td></tr>';
+function auditRefreshSavedPicker() {
+  var sel = document.getElementById('auditSavedPickSel');
+  if (!sel) return;
+  var cur = sel.value;
+  var list = (typeof getAllLoadedSalaryFiles === 'function')
+    ? getAllLoadedSalaryFiles()
+    : (Array.isArray(window.FILES) ? window.FILES : (Array.isArray(FILES) ? FILES : []));
+  var opts = '<option value="">-- Ya All Files se ek sheet chuno (optional) --</option>';
+  (list || []).forEach(function(f) {
+    if (!f || !f.name) return;
+    var snCount = (f.wb && Array.isArray(f.wb.SheetNames)) ? f.wb.SheetNames.length : 0;
+    opts += '<option value="' + auditEscHtml(f.name) + '">' + auditEscHtml(f.name) + (snCount ? ' (' + snCount + ' sheets)' : '') + '</option>';
+  });
+  sel.innerHTML = opts;
+  if (cur && Array.prototype.some.call(sel.options, function(o) { return o.value === cur; })) {
+    sel.value = cur;
+  }
+}
+
+function auditRenderFilesBar(autoDetectedLabel) {
+  var bar = document.getElementById('auditFilesBar');
+  var hint = document.getElementById('auditFileHint');
+  if (bar) {
+    if (!AUDIT_FILES.length) {
+      bar.classList.remove('has-files');
+      bar.innerHTML = '';
+    } else {
+      bar.classList.add('has-files');
+      var html = '<span class="audit-iso-tag">🔒 Sirf Salary Audit (All Files untouched)</span>';
+      AUDIT_FILES.forEach(function(f, idx) {
+        var sc = (f.wb && Array.isArray(f.wb.SheetNames)) ? f.wb.SheetNames.length : (f.sheetCount || 0);
+        html += '<span class="audit-file-chip">📄 ' + auditEscHtml(f.name) +
+          ' <small>(' + sc + ' sheet' + (sc === 1 ? '' : 's') + ')</small>' +
+          '<button type="button" class="audit-chip-rm" onclick="auditRemoveFile(' + idx + ')" title="Remove from Salary Audit">✕</button></span>';
       });
-      html+='</tbody></table></div>';
+      html += '<button type="button" class="audit-clear-btn" onclick="auditClearFiles()">🗑 Clear Audit Sheets</button>';
+      bar.innerHTML = html;
+    }
+  }
+  if (hint) {
+    if (!AUDIT_FILES.length) {
+      hint.textContent = 'Koi audit sheet upload nahi hui';
+    } else {
+      var totalSheets = AUDIT_FILES.reduce(function(acc, f) {
+        return acc + ((f.wb && Array.isArray(f.wb.SheetNames)) ? f.wb.SheetNames.length : 0);
+      }, 0);
+      hint.textContent = AUDIT_FILES.length + ' file(s) · ' + totalSheets + ' sheet(s) ready' +
+        (autoDetectedLabel ? ' · Month: ' + autoDetectedLabel : '');
+    }
+  }
+}
+
+function auditResetResultsState(messageHtml) {
+  AUDIT_WB = null;
+  var dlBtn = document.getElementById('auditDl');
+  var dlInfo = document.getElementById('auditDlInfo');
+  var badge = document.getElementById('auditBadge');
+  var res = document.getElementById('auditResults');
+  if (dlBtn) dlBtn.disabled = true;
+  if (dlInfo) dlInfo.textContent = 'Scan karo pehle';
+  if (badge) { badge.textContent = '0'; badge.classList.remove('show'); }
+  if (res) {
+    res.innerHTML = messageHtml ||
+      '<div class="empty"><div class="empty-ico">🔍</div><div class="empty-txt">' +
+      'Upar <strong>Attendance / Salary Sheet</strong> upload karo → Month select karo → <strong>Scan Karo</strong><br><br>' +
+      'Ye sheet sirf <strong>Salary Audit</strong> me scan hogi — <strong>All Files</strong> me mix ya save nahi hogi.</div></div>';
+  }
+}
+
+async function auditParseLocalFile(file) {
+  if (!file) throw new Error('Invalid file');
+  var name = String(file.name || 'audit_sheet.xlsx');
+  var isTextSheet = /\.(csv|tsv|txt)$/i.test(name);
+  var buf = await file.arrayBuffer();
+  var u8 = new Uint8Array(buf);
+  if (!u8 || u8.length < 4) throw new Error('Empty file: ' + name);
+  var isZip = u8[0] === 0x50 && u8[1] === 0x4B;
+  var isCfb = u8[0] === 0xD0 && u8[1] === 0xCF && u8[2] === 0x11 && u8[3] === 0xE0;
+  var wb = null;
+  if (isTextSheet && !isZip && !isCfb) {
+    var txt = (typeof TextDecoder === 'function') ? new TextDecoder('utf-8').decode(u8) : String.fromCharCode.apply(null, u8);
+    wb = XLSX.read(txt, { type: 'string', cellDates: true, raw: false });
+  } else {
+    wb = XLSX.read(u8, { type: 'array', cellDates: true, cellFormula: true, cellStyles: true, raw: false });
+  }
+  if (!wb || !Array.isArray(wb.SheetNames) || !wb.SheetNames.length) {
+    throw new Error('Sheet nahi mili: ' + name);
+  }
+  return {
+    name: name,
+    wb: wb,
+    sheetCount: wb.SheetNames.length,
+    uploadedAt: new Date().toISOString()
+  };
+}
+
+function auditApplyMonthDetection(items) {
+  var selEl = document.getElementById('monthSel');
+  if (!selEl || !items || !items.length) return '';
+  var mNames = {'1':'January','2':'February','2L':'February Leap Year','3':'March','4':'April','5':'May','6':'June','7':'July','8':'August','9':'September','10':'October','11':'November','12':'December'};
+  for (var i = 0; i < items.length; i++) {
+    var f = items[i];
+    var m = auditDetectMonthFromName(f.name);
+    if (!m && f.wb && Array.isArray(f.wb.SheetNames)) {
+      for (var si = 0; si < f.wb.SheetNames.length; si++) {
+        m = auditDetectMonthFromName(f.wb.SheetNames[si]);
+        if (m) break;
+      }
+    }
+    if (m && MONTH_DAYS[m]) {
+      selEl.value = m;
+      if (typeof updDays === 'function') updDays();
+      return mNames[m] + ' (/' + MONTH_DAYS[m] + ')';
+    }
+  }
+  return '';
+}
+
+function auditShowReadyState(autoLabel) {
+  var listHtml = AUDIT_FILES.map(function(f) {
+    var sc = (f.wb && f.wb.SheetNames) ? f.wb.SheetNames.length : 0;
+    return '<strong>' + auditEscHtml(f.name) + '</strong> (' + sc + ' sheets)';
+  }).join(', ');
+  var monthNote = autoLabel ? ('<br>📅 Auto-detected Month: <strong>' + auditEscHtml(autoLabel) + '</strong>') : '';
+  auditResetResultsState(
+    '<div class="empty">' +
+    '<div class="empty-ico">📊</div>' +
+    '<div class="empty-txt">' +
+    '<strong style="color:#15803d;font-size:14px">✅ Sheet Salary Audit ke liye Ready hai!</strong><br><br>' +
+    listHtml + monthNote + '<br><br>' +
+    'Month verify karke <strong>Scan Karo</strong> button dabao — sirf upar wali sheet(s) scan hongi.' +
+    '<div style="margin-top:12px"><button type="button" class="action-btn red-btn" onclick="runAudit()">🔍 Abhi Scan Karo</button></div>' +
+    '</div></div>'
+  );
+}
+
+async function auditHandleFiles(fileList) {
+  var arr = Array.from(fileList || []).filter(function(file) {
+    return file && file.name && /\.(xlsx|xls|csv|xlsm|xlsb|ods)$/i.test(file.name);
+  });
+  if (!arr.length) {
+    if (window.showToast) window.showToast('⚠️ Sirf Excel (.xlsx/.xls) ya CSV sheet upload karein');
+    return;
+  }
+  var parsed = [];
+  for (var i = 0; i < arr.length; i++) {
+    try {
+      var item = await auditParseLocalFile(arr[i]);
+      AUDIT_FILES = AUDIT_FILES.filter(function(x) { return x && x.name !== item.name; });
+      AUDIT_FILES.push(item);
+      parsed.push(item);
+    } catch (err) {
+      console.warn('[SalaryAudit] Parse failed:', err);
+      if (window.showToast) window.showToast('❌ File read nahi hui: ' + (arr[i] && arr[i].name ? arr[i].name : 'file'));
+    }
+  }
+  window.AUDIT_FILES = AUDIT_FILES;
+  if (!parsed.length) return;
+  var autoLabel = auditApplyMonthDetection(parsed);
+  auditRenderFilesBar(autoLabel);
+  auditShowReadyState(autoLabel);
+  if (window.showToast) window.showToast('✅ ' + parsed.length + ' sheet Salary Audit me load ho gayi (All Files me save nahi hui)');
+}
+
+function auditUseSavedFile() {
+  var sel = document.getElementById('auditSavedPickSel');
+  if (!sel || !sel.value) {
+    if (window.showToast) window.showToast('⚠️ Pehle dropdown se koi ek file chuno');
+    return;
+  }
+  var targetName = sel.value;
+  var list = (typeof getAllLoadedSalaryFiles === 'function')
+    ? getAllLoadedSalaryFiles()
+    : (Array.isArray(window.FILES) ? window.FILES : FILES);
+  var found = (list || []).find(function(f) { return f && f.name === targetName; });
+  if (!found || !found.wb) {
+    if (window.showToast) window.showToast('❌ File workbook load nahi hua');
+    return;
+  }
+  var item = {
+    name: found.name,
+    wb: found.wb,
+    sheetCount: Array.isArray(found.wb.SheetNames) ? found.wb.SheetNames.length : 0,
+    fromSaved: true
+  };
+  AUDIT_FILES = AUDIT_FILES.filter(function(x) { return x && x.name !== item.name; });
+  AUDIT_FILES.push(item);
+  window.AUDIT_FILES = AUDIT_FILES;
+  var autoLabel = auditApplyMonthDetection([item]);
+  auditRenderFilesBar(autoLabel);
+  auditShowReadyState(autoLabel);
+}
+
+function auditRemoveFile(idx) {
+  AUDIT_FILES = AUDIT_FILES.filter(function(_, i) { return i !== idx; });
+  window.AUDIT_FILES = AUDIT_FILES;
+  auditRenderFilesBar('');
+  if (!AUDIT_FILES.length) {
+    auditResetResultsState();
+  } else {
+    auditShowReadyState('');
+  }
+}
+
+function auditClearFiles() {
+  AUDIT_FILES = [];
+  window.AUDIT_FILES = AUDIT_FILES;
+  auditRenderFilesBar('');
+  auditResetResultsState();
+}
+
+(function initAuditUploadBindings() {
+  var inp = document.getElementById('auditFileInput');
+  var dzAudit = document.getElementById('auditDropZone');
+  if (inp && !inp.__auditBound) {
+    inp.__auditBound = true;
+    inp.addEventListener('change', function(e) {
+      auditHandleFiles(e.target.files);
+      this.value = '';
     });
   }
-  document.getElementById('auditResults').innerHTML=html;
-  document.getElementById('auditDl').disabled=errors.length===0;
-  document.getElementById('auditDlInfo').textContent=errors.length>0?errors.length+' errors':'Koi error nahi';
+  if (dzAudit && !dzAudit.__auditBound) {
+    dzAudit.__auditBound = true;
+    dzAudit.addEventListener('dragover', function(e) { e.preventDefault(); dzAudit.classList.add('over'); });
+    dzAudit.addEventListener('dragleave', function() { dzAudit.classList.remove('over'); });
+    dzAudit.addEventListener('drop', function(e) {
+      e.preventDefault();
+      dzAudit.classList.remove('over');
+      auditHandleFiles(e.dataTransfer.files);
+    });
+  }
+  auditRefreshSavedPicker();
+})();
+
+function runAudit() {
+  if (!AUDIT_FILES.length) {
+    auditResetResultsState(
+      '<div class="empty"><div class="empty-ico">📂</div><div class="empty-txt">' +
+      '<strong style="color:var(--red);font-size:14px">Pehle Salary Audit me Sheet upload karo!</strong><br><br>' +
+      'Upar wale box me Attendance / Salary Sheet drop ya select karo.<br>' +
+      'Ye sheet <strong>All Files</strong> me mix nahi hogi — sirf yehi sheet scan hogi.' +
+      '</div></div>'
+    );
+    var dzA = document.getElementById('auditDropZone');
+    if (dzA && typeof dzA.scrollIntoView === 'function') {
+      dzA.style.borderColor = '#dc2626';
+      setTimeout(function() { dzA.style.borderColor = ''; }, 1400);
+    }
+    if (window.showToast) window.showToast('⚠️ Pehle Salary Audit me sheet upload karo');
+    return;
+  }
+  var sel = document.getElementById('monthSel').value;
+  var correctD = MONTH_DAYS[sel] || 28;
+  var mNames = {'1':'January','2':'February','2L':'Feb (Leap)','3':'March','4':'April','5':'May','6':'June','7':'July','8':'August','9':'September','10':'October','11':'November','12':'December'};
+  var mName = mNames[sel] || 'Month';
+  document.getElementById('auditResults').innerHTML = '<div class="empty"><div class="empty-ico">⏳</div><div class="empty-txt">Scan ho raha hai...</div></div>';
+  setTimeout(function() {
+    var scanRes = auditScanWorkbooks(AUDIT_FILES, correctD);
+    var errors = scanRes.errors;
+    var badge = document.getElementById('auditBadge');
+    if (badge) {
+      badge.textContent = errors.length;
+      badge.classList.toggle('show', errors.length > 0);
+    }
+    renderAudit(errors, correctD, mName, scanRes.totalF);
+    if (errors.length > 0) buildAuditWB(errors, correctD, mName);
+    else AUDIT_WB = null;
+  }, 60);
 }
 
-function buildAuditWB(errors,correctD,mName) {
-  AUDIT_WB=XLSX.utils.book_new();
-  var errData=[['SALARY AUDIT — '+mName+' ('+correctD+' din)'],['Errors: '+errors.length],[]];
-  errData.push(['#','Sheet','Employee','Cell','GALAT','SAHI','Fix']);
-  errors.forEach(function(e,i){errData.push([i+1,e.sheet,e.name,e.cell,e.formula,e.correctF,'/'+e.wrong+'→/'+e.correct]);});
-  saApp(AUDIT_WB,XLSX.utils.aoa_to_sheet(errData),'ERROR LIST');
+function renderAudit(errors, correctD, mName, scannedTotal) {
+  var bySheet = {};
+  errors.forEach(function(e) {
+    var k = e.file + ' → ' + e.sheet;
+    if (!bySheet[k]) bySheet[k] = [];
+    bySheet[k].push(e);
+  });
+  var totalF = typeof scannedTotal === 'number'
+    ? scannedTotal
+    : auditScanWorkbooks(AUDIT_FILES, correctD).totalF;
+  var correctCount = Math.max(0, totalF - errors.length);
+  var html = '<div class="cards">';
+  html += '<div class="card ' + (errors.length > 0 ? 'danger' : 'safe') + '"><div class="card-val">' + errors.length + '</div><div class="card-lbl">Errors Found</div></div>';
+  html += '<div class="card safe"><div class="card-val">' + correctCount + '</div><div class="card-lbl">Correct</div></div>';
+  html += '<div class="card info"><div class="card-val">' + totalF + '</div><div class="card-lbl">Scanned</div></div>';
+  html += '<div class="card warn"><div class="card-val">/' + correctD + '</div><div class="card-lbl">Correct Divisor</div></div>';
+  html += '</div>';
+  if (errors.length === 0) {
+    html += '<div class="empty" style="min-height:160px"><div class="empty-ico">✅</div><div class="empty-txt"><strong style="color:var(--green);font-size:15px">Sab Sahi Hai!</strong><br>' + totalF + ' formulas scan hue — sabka divisor /' + correctD + ' sahi.</div></div>';
+  } else {
+    html += '<div style="padding:8px 12px;background:var(--red-l);border:1px solid var(--red-b);border-radius:8px;font-size:11px;color:var(--red);font-weight:600;margin-bottom:12px">⚠️ ' + errors.length + ' GALAT FORMULA | ' + auditEscHtml(mName) + ' = ' + correctD + ' din | Scanned Files: ' + AUDIT_FILES.length + '</div>';
+    Object.keys(bySheet).forEach(function(key) {
+      var errs = bySheet[key];
+      html += '<div class="audit-block"><div class="audit-block-title">📋 ' + auditEscHtml(key) + ' <span class="a-badge err">❌ ' + errs.length + '</span></div>';
+      html += '<table class="atable"><thead><tr><th>#</th><th>Employee</th><th>Cell</th><th>Galat ❌</th><th>Sahi ✅</th><th>Fix</th></tr></thead><tbody>';
+      errs.forEach(function(e, i) {
+        var fixTxt = (Array.isArray(e.wrongList) && e.wrongList.length > 1)
+          ? e.wrongList.map(function(w) { return '/' + w + ' → /' + e.correct; }).join(', ')
+          : ('/' + e.wrong + ' → /' + e.correct);
+        html += '<tr><td>' + (i + 1) + '</td><td class="emp-name">' + auditEscHtml(e.name) + '</td><td class="cell-ref">' + auditEscHtml(e.cell) + '</td>';
+        html += '<td class="wrong-f">' + auditEscHtml(e.formula) + '</td><td class="right-f">' + auditEscHtml(e.correctF) + '</td>';
+        html += '<td>' + auditEscHtml(fixTxt) + '</td></tr>';
+      });
+      html += '</tbody></table></div>';
+    });
+  }
+  document.getElementById('auditResults').innerHTML = html;
+  document.getElementById('auditDl').disabled = errors.length === 0;
+  document.getElementById('auditDlInfo').textContent = errors.length > 0 ? errors.length + ' errors' : 'Koi error nahi';
 }
+
+function buildAuditWB(errors, correctD, mName) {
+  AUDIT_WB = XLSX.utils.book_new();
+  var errData = [['SALARY AUDIT — ' + mName + ' (' + correctD + ' din)'], ['Errors: ' + errors.length + ' | Scanned Files: ' + AUDIT_FILES.length], []];
+  errData.push(['#', 'File', 'Sheet', 'Employee', 'Cell', 'GALAT', 'SAHI', 'Fix']);
+  errors.forEach(function(e, i) {
+    errData.push([i + 1, e.file || '', e.sheet, e.name, e.cell, e.formula, e.correctF, '/' + e.wrong + '→/' + e.correct]);
+  });
+  saApp(AUDIT_WB, XLSX.utils.aoa_to_sheet(errData), 'ERROR LIST');
+}
+
+window.ATPLSalaryAudit = {
+  getFiles: function() { return AUDIT_FILES; },
+  clearFiles: auditClearFiles,
+  removeFile: auditRemoveFile,
+  handleFiles: auditHandleFiles,
+  useSavedFile: auditUseSavedFile,
+  refreshSavedPicker: auditRefreshSavedPicker,
+  detectMonthFromName: auditDetectMonthFromName,
+  scanWorkbooks: auditScanWorkbooks,
+  runAudit: runAudit,
+  renderAudit: renderAudit,
+  buildAuditWB: buildAuditWB
+};
 
 // ═══════════════════════════════════════════════════════════════
 // DATE OF LEAVING — FIXED v2
@@ -8636,6 +9152,7 @@ function goPage(name) {
   if(name==='letter') { if(window.ATPLLettersManager) { if(typeof window.ATPLLettersManager.renderUI==='function') window.ATPLLettersManager.renderUI(); if(typeof window.ATPLLettersManager.syncNow==='function') window.ATPLLettersManager.syncNow(false); } }
   if(name==='emp360') { if(window.ATPL360Profile && typeof window.ATPL360Profile.renderPage==='function') window.ATPL360Profile.renderPage(); }
   if(name==='partyaudit') { if(window.ATPLPartyAudit) { if(typeof window.ATPLPartyAudit.renderUI==='function') window.ATPLPartyAudit.renderUI(); if(typeof window.ATPLPartyAudit.syncNow==='function') window.ATPLPartyAudit.syncNow(false); } }
+  if(name==='audit') { if(typeof auditRefreshSavedPicker==='function') auditRefreshSavedPicker(); }
   if(name==='compliance') populateCompFileSelect();
   if(name==='attendanceaudit'){ if(window.ATPLAttendanceAuditor && typeof window.ATPLAttendanceAuditor.init==='function') window.ATPLAttendanceAuditor.init(); }
   if(name==='monthlystatus'){ if(window.ATPLMonthlyStatusReport && typeof window.ATPLMonthlyStatusReport.init==='function') window.ATPLMonthlyStatusReport.init(); }
@@ -8685,7 +9202,7 @@ function updStats() {
 function enDL(info){document.getElementById('dlResult').disabled=false;document.getElementById('dlOrig').disabled=false;document.getElementById('dlInfo').textContent=info;}
 function dlRes(){if(!RES_WB){alert('Pehle command run karo!');return;}XLSX.writeFile(RES_WB,'Result_'+Date.now()+'.xlsx');}
 function dlOrig(){FILES.forEach(function(f){XLSX.writeFile(f.wb,'Original_'+f.name);});}
-function dlAudit(){if(!AUDIT_WB){alert('Pehle scan karo!');return;}XLSX.writeFile(AUDIT_WB,'Salary_Audit_'+Date.now()+'.xlsx');}
+function dlAudit(){if(!AUDIT_WB){if(window.showToast)window.showToast('⚠️ Pehle Scan Karo dabao!');var inf=document.getElementById('auditDlInfo');if(inf)inf.textContent='Pehle scan karo';return;}XLSX.writeFile(AUDIT_WB,'Salary_Audit_'+Date.now()+'.xlsx');}
 function dlDOL(){if(!DOL_WB){alert('Pehle scan karo!');return;}XLSX.writeFile(DOL_WB,'Date_of_Leaving_'+Date.now()+'.xlsx');}
 function dlFF(){if(!FF_WB){alert('Pehle generate karo!');return;}XLSX.writeFile(FF_WB,'FF_Settlement_'+Date.now()+'.xlsx');}
 
