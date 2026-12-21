@@ -11,7 +11,7 @@ root.__ATPL_PERMISSION_GUARD__=BUILD;
 var USERS='ATPL_UserAccess_V1',SESS='ATPL_UserSession_V5',timer=0,observer=null;
 var RIGHT_MODE='__right_mode:v1',ACT_PREFIX='__act:';
 var MASTER_READ={cmd:1,files:1,audit:1,machineaudit:1,cardtotalaudit:1,mamerpcompare:1,mamsalaryaudit:1,bankverify:1,dol:1,dolverify:1,ff:1,empmaster:1,emp360:1,hrdocs:1,letter:1,mamsalary:1,challan:1,empdashboard:1,test:1,compliancecalendar:1,advance:1,salarypayout:1,servicehistory:1,partyaudit:1,ecrportal:1,challansim:1};
-var KNOWN_HIDDEN={compliance:1,newjoin:1,misspunch:1,formula:1,test:1,cmd:1,attendanceaudit:1,empdashboard:1};
+var KNOWN_HIDDEN={compliance:1,newjoin:1,misspunch:1,formula:1,test:1,cmd:1,attendanceaudit:1,empdashboard:1,dolverify:1,cardtotalaudit:1,challansim:1};
 
 function json(v,d){try{return JSON.parse(v)}catch(_){return d}}
 function text(v){return v==null?'':String(v).trim()}
@@ -287,10 +287,10 @@ function applyActionLocks(u){
 function apply(){
   timer=0;var u=current();if(!u)return false;
   Array.prototype.forEach.call(root.document.querySelectorAll('.vitem[id^="vn-"]'),function(el){
-    var feature=el.id.slice(3),ok=feature==='useraccess'?u.admin===true:has(u,feature);setVisible(el,ok)
+    var feature=el.id.slice(3),ok=!KNOWN_HIDDEN[feature]&&(feature==='useraccess'?u.admin===true:has(u,feature));setVisible(el,ok)
   });
   Array.prototype.forEach.call(root.document.querySelectorAll('[id^="page-"]'),function(pg){
-    var feature=pg.id.slice(5),ok=feature==='useraccess'?u.admin===true:has(u,feature);
+    var feature=pg.id.slice(5),ok=!KNOWN_HIDDEN[feature]&&(feature==='useraccess'?u.admin===true:has(u,feature));
     setVisible(pg,ok);if(!ok)pg.classList.remove('active')
   });
   Array.prototype.forEach.call(root.document.querySelectorAll('.vnav-group'),function(group){
