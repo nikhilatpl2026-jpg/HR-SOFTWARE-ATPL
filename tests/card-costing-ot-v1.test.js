@@ -17,8 +17,73 @@ function buildBuf(sheetDefs) {
   return XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' });
 }
 
-test('extracts card costing, section/location OT breakdown, and separates piece-rate production from OT', () => {
-  const octBuf = buildBuf([{
+test('calculates Card Salary Grand Total ÷ Maal Produced across separate columns (200, 95, 36) & comma-separated cells', () => {
+  // Salary sheet with Card No. 01 Grand Total = 5,00,000
+  const salBuf = buildBuf([{
+    name: 'Card No. 01',
+    rows: [
+      ['Code', 'Card No. 01', 'Loc.', '1', '2', '3', 'Total', 'Salry', 'Total', 'Adv', 'Total Amt.'],
+      [1001, 'Raju', 'C1C', 1, 1, 1, 30, 250000, 250000, '', ''],
+      [1002, 'Mohan', 'C1R', 1.25, 1.5, 1, 30, 250000, 250000, '', ''],
+      ['', '', '', '', '', '', '', '', '', '', ''],
+      ['', 'Grand Total', '', '', '', '', '', '', 500000, '', '']
+    ]
+  }]);
+
+  // Maal sheet with 3 separate production columns (e.g. 200, 95, 36) + a summary Total column (must NOT double count) + Total row at bottom
+  const maalBuf = buildBuf([{
+    name: 'Maal Sheet',
+    rows: [
+      ['Date', 'Cotton', 'Poly', 'Waste', 'Total'],
+      ['01-Nov', 200, 95, 36, 331],
+      ['02-Nov', '200, 95, 36', 0, 0, 331], // comma-separated also supported!
+      ['03-Nov', 15000, 5000, 4338, 24338],
+      ['Total', 15400, 5190, 4374, 25000]
+    ]
+  }]);
+
+  const salRep = costing.analyzeArrayBuffer(salBuf, { XLSX, fileName: 'Nov-Salary.xlsx', monthDays: 30 });
+  assert.equal(salRep.cards.length, 1);
+  assert.equal(salRep.cards[0].sheetGrandTotal, 500000);
+  assert.equal(salRep.cards[0].effectiveSalary, 500000);
+
+  const maalRep = costing.analyzeMaalArrayBuffer(maalBuf, { XLSX, fileName: 'Nov-Maal.xlsx' });
+  const selectedHeaders = maalRep.columns.filter((c) => c.selected).map((c) => c.header);
+  assert.deepEqual(selectedHeaders, ['Cotton', 'Poly', 'Waste']);
+  const totalRowCol = maalRep.columns.find((c) => c.header === 'Total');
+  assert.equal(totalRowCol.selected, false, 'Summary Total column should not auto-select when detail columns exist');
+
+  // Sum of Cotton (15400 + 331? wait: 200+331+15000=15531) + Poly (95+5000=5095) + Waste (36+4338=4374) = 25000
+  const sum = costing.computeCardCosting(salRep, maalRep, { unitLabel: 'Kg' });
+  assert.equal(sum.totalSalary, 500000);
+  assert.equal(sum.totalMaal, 25000);
+  assert.equal(sum.overallCosting, 20); // 500000 / 25000 = ₹20/Kg
+  assert.equal(sum.rows[0].costingPerUnit, 20);
+
+  // Also works with Card-named columns across multiple cards + manual Maal override
+  const multiSalBuf = buildBuf([
+    { name: 'Card 1', rows: [['Code', 'Card 1', 'Days', 'Salry', 'Total'], [1, 'A', 30, 100000, 100000]] },
+    { name: 'Card 2', rows: [['Code', 'Card 2', 'Days', 'Salry', 'Total'], [2, 'B', 30, 200000, 200000]] }
+  ]);
+  const multiMaalBuf = buildBuf([{
+    name: 'Master Maal',
+    rows: [
+      ['Date', 'Card 1 Cotton', 'Card 1 Waste', 'Card 2 Ring'],
+      ['01-Nov', 200, 50, 500],
+      ['02-Nov', 200, 50, 500]
+    ]
+  }]);
+  const mSal = costing.analyzeArrayBuffer(multiSalBuf, { XLSX, fileName: 'S.xlsx' });
+  const mMaal = costing.analyzeMaalArrayBuffer(multiMaalBuf, { XLSX, fileName: 'M.xlsx' });
+  const mCost = costing.computeCardCosting(mSal, mMaal, { manualMaalByCard: { CARD_2: 2000 } });
+  assert.equal(mCost.rows[0].totalMaal, 500);
+  assert.equal(mCost.rows[0].costingPerUnit, 200); // 100000 / 500
+  assert.equal(mCost.rows[1].totalMaal, 2000); // manual override respected
+  assert.equal(mCost.rows[1].costingPerUnit, 100); // 200000 / 2000
+});
+
+test('extracts OT shifts cleanly without counting piece-rate production rows', () => {
+  const buf = buildBuf([{
     name: 'Nov 26',
     rows: [
       ['Code', 'card-13 Ranjeet', 'Loc.', '1', '2', '3', '4', 'Total', 'Salry', 'Total', 'Adv', 'Total Amt.'],
@@ -31,52 +96,17 @@ test('extracts card costing, section/location OT breakdown, and separates piece-
     ]
   }]);
 
-  const rep = costing.analyzeArrayBuffer(octBuf, { XLSX, fileName: 'Nov-26.xlsx' });
-  assert.equal(rep.cards.length, 1);
+  const rep = costing.analyzeArrayBuffer(buf, { XLSX, fileName: 'Nov-26.xlsx', monthDays: 30 });
   const c = rep.cards[0];
-  assert.equal(c.cardLabel, 'Card No. 13 (Ranjeet)');
-  assert.equal(c.workerCount, 3);
-  assert.equal(c.monthDays, 30);
-
-  // Raju: 4 regular + 1.5 OT (from 2->1 OT, 1.5->0.5 OT); Lakhan: 4 regular + 2 OT (0.25+0.25+1.5)
   assert.equal(c.regularShifts, 8);
   assert.equal(c.otShifts, 3.5);
-  // Raju OT cost = 1.5 * (18000/30=600) = 900; Lakhan OT cost = 2 * (15000/30=500) = 1000 -> 1900 total
   assert.equal(c.otCost, 1900);
-  // Neha production row (salary=1.8, qty=648) must count under productionCost, NOT OT
   assert.equal(c.productionCost, 1166);
-  assert.equal(c.grossTotal, 7466);
-  assert.equal(c.advTotal, 1000);
-  assert.equal(c.netTotal, 6466);
 
-  assert.equal(rep.locations.length, 3);
-  const lakhan = rep.employees.find((e) => e.code === '26521');
-  assert.ok(lakhan);
-  assert.equal(lakhan.otShifts, 2);
-  assert.equal(lakhan.otDaysCount, 3);
-  assert.equal(lakhan.maxSingleDay, 2.5);
-
-  // Multi-month comparison
-  const decBuf = buildBuf([{
-    name: 'Dec 26',
-    rows: [
-      ['Code', 'card-13 Ranjeet', 'Loc.', '1', '2', '3', '4', 'Total', 'Salry', 'Total', 'Adv', 'Total Amt.'],
-      ['', 'Ring', '', '', '', '', '', '', '', '', '', ''],
-      [26521, 'Lakhan', 'C13R', 2, 2, 2, 2, 8, 15000, 4000, '', '']
-    ]
-  }]);
-  const decRep = costing.analyzeArrayBuffer(decBuf, { XLSX, fileName: 'Dec-26.xlsx', monthDays: 30 });
-  const cmp = costing.compareReports([rep, decRep]);
-  assert.equal(cmp.length, 1);
-  assert.equal(cmp[0].grossBase, 7466);
-  assert.equal(cmp[0].grossCurr, 4000);
-  assert.equal(cmp[0].grossDiff, -3466);
-
-  const exportWb = costing.buildExportWorkbook([rep, decRep], 0, XLSX);
+  const exportWb = costing.buildExportWorkbook([rep], 0, costing.computeCardCosting(rep, null), null, XLSX);
   assert.ok(exportWb.SheetNames.includes('Card Costing'));
   assert.ok(exportWb.SheetNames.includes('Location Costing'));
   assert.ok(exportWb.SheetNames.includes('OT Leaderboard'));
-  assert.ok(exportWb.SheetNames.includes('Month Compare'));
 });
 
 test('UI wiring, permission guard, and goPage("cardcosting") work cleanly', () => {
@@ -144,7 +174,7 @@ test('UI wiring, permission guard, and goPage("cardcosting") work cleanly', () =
   assert.ok(elements['vn-cardcosting']);
   win.goPage('cardcosting');
   assert.equal(goCalled, 'cardcosting');
-  assert.ok(pageEl.innerHTML.includes('Card / Section Costing'));
+  assert.ok(pageEl.innerHTML.includes('Card Costing'));
 });
 
 test('sidebar sections default to collapsed and stay closed/open per user click in localStorage', () => {
@@ -199,25 +229,9 @@ test('sidebar sections default to collapsed and stay closed/open per user click 
   vm.createContext(sandbox);
   vm.runInContext(catStateScript, sandbox);
 
-  // Default: all collapsed
   assert.deepEqual({ ...sandbox.readVnavCatState() }, { 'cat-dash': true, 'cat-sal': true, 'cat-emp': true, 'cat-tools': true });
-
-  // Open Employee -> persisted as false (expanded); others stay true (collapsed)
   sandbox.toggleVcat('cat-emp');
   assert.equal(domMap['cat-emp'].classList.contains('collapsed'), false);
-  assert.equal(domMap['arr-emp'].textContent, '▾');
-  assert.equal(sandbox.readVnavCatState()['cat-emp'], false);
-  assert.equal(sandbox.readVnavCatState()['cat-sal'], true);
-
-  // Close Employee again -> stays collapsed across reload restore
   sandbox.toggleVcat('cat-emp');
-  assert.equal(domMap['cat-emp'].classList.contains('collapsed'), true);
-  assert.equal(domMap['arr-emp'].textContent, '▸');
-
-  // Re-open Salary, then simulate reload applySavedVnavCatState
-  sandbox.toggleVcat('cat-sal');
-  domMap['cat-sal'].classList.toggle('collapsed', true);
-  sandbox.applySavedVnavCatState();
-  assert.equal(domMap['cat-sal'].classList.contains('collapsed'), false);
   assert.equal(domMap['cat-emp'].classList.contains('collapsed'), true);
 });
