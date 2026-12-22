@@ -2770,6 +2770,7 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   #page-cardtotalaudit table,
   #page-mamerpcompare table,
   #page-mamsalaryaudit table,
+  #page-cardcosting table,
   #page-codecheck table {
     display: block !important;
     overflow-x: auto !important;
@@ -3191,9 +3192,9 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   <!-- DASHBOARD -->
   <div class="vnav-group">
     <div class="vnav-cat" onclick="toggleVcat('cat-dash')">
-      <span>🏠 Dashboard</span><span class="vnav-arrow" id="arr-dash">▾</span>
+      <span>🏠 Dashboard</span><span class="vnav-arrow" id="arr-dash" style="transform:rotate(-90deg)">▸</span>
     </div>
-    <div class="vnav-sub" id="cat-dash">
+    <div class="vnav-sub collapsed" id="cat-dash">
       <div class="vitem" id="vn-cmd" onclick="goPage('cmd')" hidden aria-hidden="true" style="display:none!important"><span class="vi">⚡</span>Smart Commands</div>
       <div class="vitem" id="vn-ai-commander" onclick="window.AroraAICommander.open()" hidden aria-hidden="true" style="display:none!important;color:#a5b4fc;font-weight:700"><span class="vi">🤖</span>AI Commander (v10)</div>
       <div class="vitem active" id="vn-files" onclick="goPage('files')"><span class="vi">📂</span>All Files</div>
@@ -3204,13 +3205,14 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   <!-- SALARY -->
   <div class="vnav-group">
     <div class="vnav-cat" onclick="toggleVcat('cat-sal')">
-      <span>💰 Salary</span><span class="vnav-arrow" id="arr-sal">▾</span>
+      <span>💰 Salary</span><span class="vnav-arrow" id="arr-sal" style="transform:rotate(-90deg)">▸</span>
     </div>
-    <div class="vnav-sub" id="cat-sal">
+    <div class="vnav-sub collapsed" id="cat-sal">
       <div class="vitem" id="vn-mamsalary" onclick="goPage('mamsalary')"><span class="vi">🧾</span>Mam → Compliance <span class="vbadge vbadge-green">EXCEL</span></div>
       <div class="vitem" id="vn-audit" onclick="goPage('audit')"><span class="vi">🔍</span>Salary Audit <span class="vbadge" id="auditBadge">0</span></div>
       <div class="vitem" id="vn-machineaudit" onclick="goPage('machineaudit')"><span class="vi">⚙️</span>Machine Rate Audit</div>      <div class="vitem" id="vn-cardtotalaudit" onclick="goPage('cardtotalaudit')" hidden aria-hidden="true" style="display:none!important"><span class="vi">🧮</span>Card Total Audit <span class="vbadge vbadge-green">NEW</span></div>      <div class="vitem" id="vn-mamerpcompare" onclick="goPage('mamerpcompare')"><span class="vi">⚖️</span>MAM vs ERP Match <span class="vbadge vbadge-green">NEW</span></div>
       <div class="vitem" id="vn-mamsalaryaudit" onclick="goPage('mamsalaryaudit')"><span class="vi">🧾</span>MAM Salary Audit <span class="vbadge vbadge-green">NEW</span></div>
+      <div class="vitem" id="vn-cardcosting" onclick="goPage('cardcosting')"><span class="vi">📊</span>Card Costing &amp; OT <span class="vbadge vbadge-green">NEW</span></div>
       <div class="vitem" id="vn-attendanceaudit" onclick="goPage('attendanceaudit')" hidden aria-hidden="true" style="display:none!important"><span class="vi">📊</span>Attendance &amp; Multi-Machine Auditor <span class="vbadge vbadge-indigo">NEW</span></div>
       <div class="vitem" id="vn-challan" onclick="goPage('challan')" hidden aria-hidden="true" style="display:none!important;background:rgba(2,132,199,0.15);color:#38bdf8"><span class="vi">🏛️</span>PF & ESIC Challan <span class="vbadge" style="background:#0284c7">NEW</span></div>
       <div class="vitem" id="vn-advance" onclick="goPage('advance')"><span class="vi">💳</span>Advance Management <span class="vbadge vbadge-count" id="advBadge" style="display:none">0</span></div>
@@ -3225,9 +3227,9 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   <!-- EMPLOYEE -->
   <div class="vnav-group">
     <div class="vnav-cat" onclick="toggleVcat('cat-emp')">
-      <span>👥 Employee</span><span class="vnav-arrow" id="arr-emp">▾</span>
+      <span>👥 Employee</span><span class="vnav-arrow" id="arr-emp" style="transform:rotate(-90deg)">▸</span>
     </div>
-    <div class="vnav-sub" id="cat-emp">
+    <div class="vnav-sub collapsed" id="cat-emp">
       <div class="vitem" id="vn-empdashboard" onclick="goPage('empdashboard')" hidden aria-hidden="true" style="display:none!important"><span class="vi">📊</span>Workforce Dashboard <span class="vbadge vbadge-green">LIVE</span></div>
       <div class="vitem" id="vn-dol" onclick="goPage('dol')" hidden aria-hidden="true" style="display:none!important"><span class="vi">📅</span>Date of Leaving</div>
       <div class="vitem" id="vn-dolverify" onclick="goPage('dolverify')" hidden aria-hidden="true" style="display:none!important"><span class="vi">✅</span>DOL Verifier</div>
@@ -3244,9 +3246,9 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
   <!-- TOOLS -->
   <div class="vnav-group">
     <div class="vnav-cat" onclick="toggleVcat('cat-tools')">
-      <span>🛠️ Tools</span><span class="vnav-arrow" id="arr-tools">▾</span>
+      <span>🛠️ Tools</span><span class="vnav-arrow" id="arr-tools" style="transform:rotate(-90deg)">▸</span>
     </div>
-    <div class="vnav-sub" id="cat-tools">
+    <div class="vnav-sub collapsed" id="cat-tools">
       
       <div class="vitem" id="vn-esictodol" onclick="goPage('esictodol')"><span class="vi">🩺</span>ESIC → DOL</div>
       <div class="vitem" id="vn-pftodol" onclick="goPage('pftodol')"><span class="vi">🧾</span>PF → DOL</div>
@@ -3255,8 +3257,8 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
 
   <!-- Collapse All / Expand All -->
   <div style="padding:8px 14px;border-top:1px solid rgba(255,255,255,0.06)">
-    <button onclick="toggleAllVcats()" id="collapseAllBtn" style="width:100%;padding:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#94a3b8;border-radius:8px;cursor:pointer;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:5px;transition:all .15s" onmouseover="this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'">
-      <span id="collapseAllIcon">⊟</span><span id="collapseAllTxt">Saare Collapse Karo</span>
+    <button onclick="toggleAllVcats()" id="collapseAllBtn" style="width:100%;padding:6px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);color:#818CF8;border-radius:8px;cursor:pointer;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center;gap:5px;transition:all .15s" onmouseover="this.style.background='rgba(255,255,255,0.12)'" onmouseout="this.style.background='rgba(255,255,255,0.06)'">
+      <span id="collapseAllIcon">⊞</span><span id="collapseAllTxt">Saare Expand Karo</span>
     </button>
   </div>
 
@@ -3924,6 +3926,8 @@ body.hr-docs-windowed #page-hrdocs.active.hr-windowed, #page-hrdocs.active.hr-wi
     <div class="page" id="page-mamsalaryaudit"></div>
     <!-- ══ PAGE: CODE CHECK & REGISTER ══ -->
     <div class="page" id="page-codecheck"></div>
+    <!-- ══ PAGE: CARD COSTING & OT TRACKER ══ -->
+    <div class="page" id="page-cardcosting"></div>
 
     <!-- ══ PAGE: ESIC TO DOL ══ -->
     <div class="page" id="page-esictodol"></div>
@@ -9135,16 +9139,18 @@ function goPage(name) {
       if (isMatch) activeVitem = t;
     }
   });
-  // Auto-expand the current parent category of active item (works across moved sections)
+  // Auto-expand only if user has opened this category (never force-open closed sections)
   var catMap = {
     'cmd':'cat-dash','files':'cat-dash','test':'cat-dash',
-    'audit':'cat-sal','cardtotalaudit':'cat-sal','mamerpcompare':'cat-sal','mamsalaryaudit':'cat-sal','compliance':'cat-sal','challan':'cat-sal','advance':'cat-sal','salarypayout':'cat-sal','monthlystatus':'cat-sal','payslip':'cat-sal','ecrportal':'cat-sal','challansim':'cat-sal',
+    'audit':'cat-sal','cardtotalaudit':'cat-sal','mamerpcompare':'cat-sal','mamsalaryaudit':'cat-sal','cardcosting':'cat-sal','compliance':'cat-sal','challan':'cat-sal','advance':'cat-sal','salarypayout':'cat-sal','monthlystatus':'cat-sal','payslip':'cat-sal','ecrportal':'cat-sal','challansim':'cat-sal',
     'newjoin':'cat-emp','dol':'cat-emp','dolverify':'cat-emp','ff':'cat-emp','empmaster':'cat-emp','emp360':'cat-emp','codecheck':'cat-emp','hrdocs':'cat-emp','letter':'cat-emp','partyaudit':'cat-emp',
     'misspunch':'cat-tools','formula':'cat-tools'
   };
   var sub = (activeVitem && activeVitem.closest) ? activeVitem.closest('.vnav-sub') : null;
   if (!sub && catMap[name]) sub = document.getElementById(catMap[name]);
-  if(sub && sub.classList.contains('collapsed')){
+  var savedCats = readVnavCatState();
+  var keepClosed = sub && sub.id ? (savedCats[sub.id] !== false) : true;
+  if(sub && sub.classList.contains('collapsed') && !keepClosed){
     sub.classList.remove('collapsed');
     var catId = (sub.id || '').replace('cat-','arr-');
     var arr = catId ? document.getElementById(catId) : null;
@@ -9187,15 +9193,93 @@ function goPage(name) {
   }
 }
 
+var VNAV_CAT_STATE_KEY = 'ATPL_VnavCatState_V1';
+var VNAV_CAT_IDS = ['cat-dash','cat-sal','cat-emp','cat-tools'];
+
+function readVnavCatState() {
+  var def = {'cat-dash':true,'cat-sal':true,'cat-emp':true,'cat-tools':true};
+  try {
+    var raw = typeof localStorage !== 'undefined' ? localStorage.getItem(VNAV_CAT_STATE_KEY) : null;
+    if (!raw) return def;
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return def;
+    VNAV_CAT_IDS.forEach(function(id) {
+      if (typeof parsed[id] === 'boolean') def[id] = parsed[id];
+    });
+  } catch(_) {}
+  return def;
+}
+
+function saveVnavCatState() {
+  try {
+    var state = {};
+    VNAV_CAT_IDS.forEach(function(id) {
+      var el = document.getElementById(id);
+      state[id] = el ? el.classList.contains('collapsed') : true;
+    });
+    if (typeof localStorage !== 'undefined') localStorage.setItem(VNAV_CAT_STATE_KEY, JSON.stringify(state));
+  } catch(_) {}
+}
+
+function applySavedVnavCatState() {
+  var saved = readVnavCatState();
+  var allClosed = true;
+  VNAV_CAT_IDS.forEach(function(id) {
+    var el = document.getElementById(id);
+    var arr = document.getElementById(id.replace('cat-','arr-'));
+    var isCollapsed = saved[id] !== false;
+    if (!isCollapsed) allClosed = false;
+    if (el) {
+      el.classList.toggle('collapsed', isCollapsed);
+      if (isCollapsed) {
+        el.style.maxHeight = '0px';
+        el.style.overflow = 'hidden';
+      }
+    }
+    if (arr) {
+      arr.textContent = isCollapsed ? '▸' : '▾';
+      arr.style.transform = isCollapsed ? 'rotate(-90deg)' : 'rotate(0deg)';
+    }
+  });
+  if (typeof ALL_VCATS_COLLAPSED !== 'undefined') ALL_VCATS_COLLAPSED = allClosed;
+  var btn = document.getElementById('collapseAllBtn');
+  var icon = document.getElementById('collapseAllIcon');
+  var txt = document.getElementById('collapseAllTxt');
+  if (btn && icon && txt) {
+    icon.textContent = allClosed ? '⊞' : '⊟';
+    txt.textContent = allClosed ? 'Saare Expand Karo' : 'Saare Collapse Karo';
+    btn.style.color = allClosed ? '#818CF8' : '#94a3b8';
+  }
+  if (window.ATPLSidebarReorder && typeof window.ATPLSidebarReorder.syncSectionHeights === 'function') {
+    window.ATPLSidebarReorder.syncSectionHeights();
+  }
+}
+
 function toggleVcat(catId) {
   var sub = document.getElementById(catId);
   if(!sub) return;
   var collapsed = sub.classList.toggle('collapsed');
+  if (collapsed) {
+    sub.style.maxHeight = '0px';
+    sub.style.overflow = 'hidden';
+  }
   var arrId = catId.replace('cat-','arr-');
   var arr = document.getElementById(arrId);
   if(arr) {
     arr.textContent = collapsed ? '▸' : '▾';
     arr.style.transform = collapsed ? 'rotate(-90deg)' : 'rotate(0deg)';
+  }
+  saveVnavCatState();
+  var saved = readVnavCatState();
+  var allClosed = VNAV_CAT_IDS.every(function(id) { return saved[id] !== false; });
+  if (typeof ALL_VCATS_COLLAPSED !== 'undefined') ALL_VCATS_COLLAPSED = allClosed;
+  var btn = document.getElementById('collapseAllBtn');
+  var icon = document.getElementById('collapseAllIcon');
+  var txt = document.getElementById('collapseAllTxt');
+  if (btn && icon && txt) {
+    icon.textContent = allClosed ? '⊞' : '⊟';
+    txt.textContent = allClosed ? 'Saare Expand Karo' : 'Saare Collapse Karo';
+    btn.style.color = allClosed ? '#818CF8' : '#94a3b8';
   }
   if (window.ATPLSidebarReorder && typeof window.ATPLSidebarReorder.syncSectionHeights === 'function') {
     window.ATPLSidebarReorder.syncSectionHeights();
@@ -11147,7 +11231,7 @@ var USERS = { 'admin': 'arora123', 'arora': 'arora@2024', 'hr': 'hr@2024' };
 // ═══════════════════════════════════════════════
 var SIDEBAR_COLLAPSED = false;
 
-var ALL_VCATS_COLLAPSED = false;
+var ALL_VCATS_COLLAPSED = true;
 
 function toggleAllVcats() {
   ALL_VCATS_COLLAPSED = !ALL_VCATS_COLLAPSED;
@@ -11162,13 +11246,14 @@ function toggleAllVcats() {
       if (ALL_VCATS_COLLAPSED) {
         el.style.maxHeight = '0px';
         el.style.overflow = 'hidden';
-        if(arr) arr.textContent = '▸';
+        if(arr) { arr.textContent = '▸'; arr.style.transform = 'rotate(-90deg)'; }
       } else {
         el.style.overflow = 'hidden';
-        if(arr) arr.textContent = '▾';
+        if(arr) { arr.textContent = '▾'; arr.style.transform = 'rotate(0deg)'; }
       }
     }
   });
+  if (typeof saveVnavCatState === 'function') saveVnavCatState();
   if (window.ATPLSidebarReorder && typeof window.ATPLSidebarReorder.syncSectionHeights === 'function') {
     window.ATPLSidebarReorder.syncSectionHeights();
   }
@@ -19172,6 +19257,7 @@ else AInit();
 <script src="atpl-employee-master-realtime-engine.js?v=20261205-em-restore-v1"></script>
 <script src="machine-rate-auditor-v1.js?v=20260918-card5&cb=20261019v12"></script><script src="card-total-auditor-v1.js?v=20261202-v1"></script><script src="mam-erp-reconcile-v1.js?v=20261204-v38"></script>
 <script src="mam-salary-audit-v1.js?v=20261220-v1"></script>
+<script src="card-costing-ot-v1.js?v=20261221-v1"></script>
 <script src="bank-account-verifier-loader-v1.js?v=20260919-lazy-fast10&cb=20261019v12"></script>
 <script src="bank-account-verifier-v4-persistence.js?v=20260919-lazy-fast10&cb=20261019v12"></script>
 <script src="atpl-advance-management.js?v=20261216-month-rec"></script>
@@ -25132,6 +25218,7 @@ window.triggerManualCrossBrowserSync = async function() {
     captureDefaults();
     var saved = readOrder();
     if (saved) applyOrderMap(saved);
+    if (typeof root.applySavedVnavCatState === 'function') root.applySavedVnavCatState();
     refreshBindings();
 
     // Sync from IndexedDB if localStorage was cleared
@@ -25203,6 +25290,10 @@ window.triggerManualCrossBrowserSync = async function() {
         expandBoxIfCollapsed(box);
       }
     });
+    if (!q && typeof root.applySavedVnavCatState === 'function') {
+      root.applySavedVnavCatState();
+      return;
+    }
     syncSectionHeights();
   }
 

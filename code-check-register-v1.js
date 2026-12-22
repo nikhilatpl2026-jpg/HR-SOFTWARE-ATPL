@@ -924,10 +924,6 @@
       if (name === 'codecheck') {
         ensureNav();
         makePage();
-        var sub = q('cat-emp');
-        if (sub) sub.classList.remove('collapsed');
-        var arr = q('arr-emp');
-        if (arr) arr.style.transform = 'rotate(0deg)';
         var vn = q('vn-codecheck');
         if (vn) vn.classList.add('active');
         var pg = q('page-codecheck');

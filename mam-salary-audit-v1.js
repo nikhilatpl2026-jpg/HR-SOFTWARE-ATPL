@@ -1543,10 +1543,6 @@
       if (name === 'mamsalaryaudit') {
         ensureNav();
         makePage();
-        var sub = q('cat-sal');
-        if (sub) sub.classList.remove('collapsed');
-        var arr = q('arr-sal');
-        if (arr) arr.style.transform = 'rotate(0deg)';
         var vn = q('vn-mamsalaryaudit');
         if (vn) vn.classList.add('active');
         var pg = q('page-mamsalaryaudit');

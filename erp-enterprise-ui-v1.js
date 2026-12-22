@@ -60,7 +60,7 @@ function addCss(){
     '.vnav-group{border-bottom:1px solid #f1f5f9!important;padding:6px 0!important;}',
     '.vnav-cat{padding:8px 14px!important;color:#64748b!important;font-size:10px!important;letter-spacing:.6px!important;font-weight:800!important;text-transform:uppercase!important;}',
     '.vnav-cat:hover{color:#0f172a!important;background:#f8fafc!important;}',
-    '.vnav-arrow{color:#94a3b8!important;}',
+    '.vnav-arrow{width:22px!important;height:22px!important;display:inline-flex!important;align-items:center!important;justify-content:center!important;border-radius:6px!important;background:rgba(148,163,184,0.16)!important;color:#475569!important;font-size:12px!important;font-weight:900!important;flex-shrink:0!important;}',
     '.vitem{margin:2px 8px!important;padding:8px 12px!important;border-left:0!important;border-radius:8px!important;color:#475569!important;font-size:12px!important;font-weight:600!important;gap:9px!important;transition:all .15s ease!important;}',
     '.vitem:hover{color:#4338ca!important;background:#f5f3ff!important;}',
     '.vitem.active{color:#4338ca!important;background:#ede9fe!important;font-weight:800!important;box-shadow:inset 3px 0 0 #4f46e5!important;}',
