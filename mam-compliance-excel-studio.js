@@ -2356,6 +2356,10 @@
     const excUseFormulas = sWithFormulaFlag.includeFormulas !== false;
     const excCanLink = !!(excUseFormulas && mainSheetName && list.length > 0);
     const listWithSrc = list.map((r, idx) => ({ r, srcRow: hdrRow1 + 1 + idx }));
+    let ageSheetName = '';
+    let ageTotalRowNum = 0;
+    let ageDiffTotalVal = 0;
+    let ageRowCountVal = 0;
 
     // 1c. Age Problem Sheet (dedicated list, live-linked to Main Sheet)
     if (exp.sheets.ageProblem !== false) {
@@ -2449,6 +2453,10 @@
       wsAge['!cols'][2] = { wch: Math.max(24, (wsAge['!cols'][2] && wsAge['!cols'][2].wch) || 24) };
       wsAge['!rows'] = [{ hpt: 30 }].concat(ageAoa.slice(1, -1).map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
       const ageName = safeSheetName('Age Problem Sheet', used);
+      ageSheetName = ageName;
+      ageTotalRowNum = ageEntries.length > 0 ? (2 + ageEntries.length) : 0;
+      ageDiffTotalVal = ageTot.diffAmount;
+      ageRowCountVal = ageEntries.length;
       XLSX.utils.book_append_sheet(wb, wsAge, ageName);
       metaMap[ageName] = {
         type: 'AGE_PROBLEM',
@@ -2521,6 +2529,39 @@
         zeroTot.diffAmount, zeroTot.totalDeduction, zeroTot.netPayable, '', ''
       ]);
 
+      const totZeroRow = zeroAoa.length;
+      // Add live Diff Amount Reconciliation block explaining exact match with Main Sheet:
+      // Main Diff = Onroll Paid Diff (in Main / Dugar Ji) + Age Problem Diff + No Code & Zero Net Diff
+      const onrollPaidRows = list.filter(r => !isAgeProbRow(r) && !isUncodedRow(r) && (Number(r.netPayable) || 0) > 0 && !isOffRollRemark(r.remarks));
+      const onrollPaidDiff = computeTotals(onrollPaidRows).diffAmount;
+      const mainTotalRowNum = hdrRow1 + 1 + list.length;
+      const mainDiffCol = mainColLetter('Diff. Amount');
+      const mainRemCol = mainColLetter('Remarks');
+      const mainIdCol = mainColLetter('Employee ID');
+      const mainNetCol = mainColLetter('Net Payable');
+      const pFirstRec = hdrRow1 + 1;
+      const pLastRec = hdrRow1 + list.length;
+      const ageRefSheet = ageSheetName ? `'${ageSheetName.replace(/'/g, "''")}'` : '';
+      const ageDiffFormula = (excUseFormulas && ageSheetName && ageTotalRowNum > 0)
+        ? `${ageRefSheet}!L${ageTotalRowNum}`
+        : '0';
+
+      const recBlankRow = zeroAoa.length + 1;
+      const recHdrRow = recBlankRow + 1;
+      const recOnrollRow = recHdrRow + 1;
+      const recAgeRow = recOnrollRow + 1;
+      const recZeroRow = recAgeRow + 1;
+      const recSumRow = recZeroRow + 1;
+      const recMainRow = recSumRow + 1;
+
+      zeroAoa.push(['', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+      zeroAoa.push(['', '', 'DIFF AMOUNT RECONCILIATION (EXACT MATCH)', '', '', '', '', '', '', 'Diff. Amount', 'Employees', 'Status', '', '']);
+      zeroAoa.push(['', '', 'Onroll Paid Employees Diff (In Main / Dugar Ji)', '', '', '', '', '', '', onrollPaidDiff, onrollPaidRows.length, 'In Dugar Ji / Main', '', '']);
+      zeroAoa.push(['', '', 'Age Problem Sheet Diff', '', '', '', '', '', '', ageDiffTotalVal, ageRowCountVal, 'In Age Problem Sheet', '', '']);
+      zeroAoa.push(['', '', 'No Code & Zero Net Sheet Diff', '', '', '', '', '', '', zeroTot.diffAmount, zeroEntries.length, 'In This Sheet', '', '']);
+      zeroAoa.push(['', '', 'TOTAL (Onroll + Age + No Code/Zero Net)', '', '', '', '', '', '', onrollPaidDiff + ageDiffTotalVal + zeroTot.diffAmount, onrollPaidRows.length + ageRowCountVal + zeroEntries.length, '', '', '']);
+      zeroAoa.push(['', '', 'Main Sheet Total Diff (Unmatched Gap)', '', '', '', '', '', '', totals.diffAmount, list.length, (totals.diffAmount - (onrollPaidDiff + ageDiffTotalVal + zeroTot.diffAmount)) === 0 ? 'EXACT MATCH (Gap = 0)' : 'CHECK', '', '']);
+
       const wsZero = XLSX.utils.aoa_to_sheet(zeroAoa);
       const zeroLinks = [
         ['B', 'Employee ID', 's', '@', r => text(r.empId)],
@@ -2555,7 +2596,6 @@
       });
       if (zeroEntries.length > 0) {
         const lastZeroRow = 1 + zeroEntries.length;
-        const totZeroRow = lastZeroRow + 1;
         const zeroSumMap = {
           G: zeroTot.paidDays, H: zeroTot.totalGross, I: zeroTot.manualAmount,
           J: zeroTot.diffAmount, K: zeroTot.totalDeduction, L: zeroTot.netPayable
@@ -2567,18 +2607,66 @@
         });
         wsZero['!autofilter'] = { ref: `A1:N${lastZeroRow}` };
       }
+      if (excUseFormulas) {
+        if (excCanLink && mainDiffCol && mainRemCol && mainIdCol && mainNetCol) {
+          wsZero['J' + recOnrollRow] = {
+            t: 'n',
+            f: `SUMIFS(${excRefSheet}!$${mainDiffCol}$${pFirstRec}:$${mainDiffCol}$${pLastRec},${excRefSheet}!$${mainRemCol}$${pFirstRec}:$${mainRemCol}$${pLastRec},"onroll",${excRefSheet}!$${mainIdCol}$${pFirstRec}:$${mainIdCol}$${pLastRec},"<>WITHOUT CODE",${excRefSheet}!$${mainNetCol}$${pFirstRec}:$${mainNetCol}$${pLastRec},">0")`,
+            v: onrollPaidDiff,
+            z: '#,##0'
+          };
+          wsZero['J' + recMainRow] = {
+            t: 'n',
+            f: `${excRefSheet}!${mainDiffCol}${mainTotalRowNum}`,
+            v: totals.diffAmount,
+            z: '#,##0'
+          };
+        }
+        wsZero['J' + recAgeRow] = { t: 'n', f: ageDiffFormula, v: ageDiffTotalVal, z: '#,##0' };
+        wsZero['J' + recZeroRow] = {
+          t: 'n',
+          f: zeroEntries.length > 0 ? `J${totZeroRow}` : '0',
+          v: zeroTot.diffAmount,
+          z: '#,##0'
+        };
+        wsZero['J' + recSumRow] = {
+          t: 'n',
+          f: `SUM(J${recOnrollRow}:J${recZeroRow})`,
+          v: onrollPaidDiff + ageDiffTotalVal + zeroTot.diffAmount,
+          z: '#,##0'
+        };
+        wsZero['K' + recSumRow] = {
+          t: 'n',
+          f: `SUM(K${recOnrollRow}:K${recZeroRow})`,
+          v: onrollPaidRows.length + ageRowCountVal + zeroEntries.length,
+          z: '#,##0'
+        };
+        const gapVal = totals.diffAmount - (onrollPaidDiff + ageDiffTotalVal + zeroTot.diffAmount);
+        wsZero['L' + recMainRow] = {
+          t: 's',
+          f: `IF(J${recMainRow}-J${recSumRow}=0,"EXACT MATCH (Gap = 0)","Gap: "&TEXT(J${recMainRow}-J${recSumRow},"#,##0"))`,
+          v: gapVal === 0 ? 'EXACT MATCH (Gap = 0)' : `Gap: ${gapVal}`
+        };
+      }
       wsZero['!cols'] = autoFitColsFromAoa(zeroAoa, 10, 30);
       wsZero['!cols'][0] = { wch: 7 };
-      wsZero['!cols'][2] = { wch: Math.max(24, (wsZero['!cols'][2] && wsZero['!cols'][2].wch) || 24) };
+      wsZero['!cols'][2] = { wch: Math.max(38, (wsZero['!cols'][2] && wsZero['!cols'][2].wch) || 38) };
+      wsZero['!cols'][11] = { wch: Math.max(22, (wsZero['!cols'][11] && wsZero['!cols'][11].wch) || 22) };
       wsZero['!cols'][13] = { wch: Math.max(22, (wsZero['!cols'][13] && wsZero['!cols'][13].wch) || 22) };
-      wsZero['!rows'] = [{ hpt: 30 }].concat(zeroAoa.slice(1, -1).map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
+      wsZero['!rows'] = [{ hpt: 30 }].concat(zeroAoa.slice(1).map((_, idx) => {
+        const row1 = idx + 2;
+        if (row1 === totZeroRow || row1 === recHdrRow || row1 === recSumRow || row1 === recMainRow) return { hpt: 24 };
+        return { hpt: 20 };
+      }));
       const zeroName = safeSheetName('No Code & Zero Net', used);
       XLSX.utils.book_append_sheet(wb, wsZero, zeroName);
       metaMap[zeroName] = {
         type: 'NO_CODE_ZERO_NET',
         hasHeader: true,
         headerRow1: 1,
+        extraHeaderRows: [recHdrRow],
         hasTotalRow: true,
+        totalRows: [totZeroRow, recSumRow, recMainRow],
         freezeCols: 3,
         numCols: [5, 6, 7, 8, 9, 10, 11],
         dedCols: [10],
@@ -3017,11 +3105,13 @@
       const lastRow1 = refRange.e.r + 1;
       const lastCol0 = Math.max(0, refRange.e.c || 0);
 
+      const totalSet = new Set(Array.isArray(mInfo.totalRows) ? mInfo.totalRows : (mInfo.hasTotalRow ? [lastRow1] : []));
+      const extraHdrSet = new Set(Array.isArray(mInfo.extraHeaderRows) ? mInfo.extraHeaderRows : []);
       const pickStyle = (col0, row1) => {
         const hdrRow = Number(mInfo.headerRow1) || 1;
         const isBanner = hdrRow > 1 && row1 < hdrRow;
-        const isHdr = mInfo.hasHeader && row1 === hdrRow;
-        const isTot = mInfo.hasTotalRow && row1 === lastRow1 && lastRow1 > hdrRow;
+        const isHdr = (mInfo.hasHeader && row1 === hdrRow) || extraHdrSet.has(row1);
+        const isTot = totalSet.has(row1) && row1 > hdrRow;
         const isAlert = alertSet.has(row1);
         const isZebra = (row1 - hdrRow) % 2 === 0;
         const isNum = numSet.has(col0);

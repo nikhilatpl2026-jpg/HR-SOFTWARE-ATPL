@@ -364,13 +364,26 @@ test('Age Problem Sheet and No Code & Zero Net sheet link live to Main Sheet wit
   assert.equal(wsAge['E2'].f, `'Main Sheet'!E${ageSrcRow1}`);
   assert.equal(wsAge['N2'].f, `'Main Sheet'!AI${ageSrcRow1}`);
 
-  // Verify No Code & Zero Net sheet contains all 4 non-age exceptions, ZERO duplication of age problem rows
+  // Verify No Code & Zero Net sheet contains all 4 non-age exceptions + TOTAL + 7-row Diff Reconciliation block
   const zeroRows = XLSX.utils.sheet_to_json(wsZero, { header: 1 });
-  assert.equal(zeroRows.length, 6, 'Header + 4 exception rows + TOTAL row');
+  assert.equal(zeroRows.length, 13, 'Header + 4 exception rows + TOTAL + blank + 6 reconciliation rows');
   const zeroNames = zeroRows.slice(1, 5).map(r => r[2]);
   assert.deepEqual(zeroNames, ['UNCODED ALPHA', 'UNCODED BETA', 'SMALL AMOUNT WORKER', 'ZERO NET ONROLL']);
   const zeroReasons = zeroRows.slice(1, 5).map(r => r[13]);
   assert.deepEqual(zeroReasons, ['NO CODE + SMALL AMOUNT', 'NO CODE', 'SMALL AMOUNT (OFF ROLL)', 'ZERO NET PAYABLE']);
+
+  // Verify live Diff Amount Reconciliation matches Main Sheet exactly (Gap = 0)
+  assert.equal(zeroRows[7][2], 'DIFF AMOUNT RECONCILIATION (EXACT MATCH)');
+  assert.equal(wsZero['J9'].v, 0, 'Onroll paid worker has 0 diff in this fixture');
+  assert.ok(wsZero['J9'].f.startsWith('SUMIFS('), 'Onroll diff uses live SUMIFS against Main Sheet');
+  assert.equal(wsZero['J10'].f, "'Age Problem Sheet'!L4");
+  assert.equal(wsZero['J10'].v, 14500);
+  assert.equal(wsZero['J11'].f, 'J6');
+  assert.equal(wsZero['J11'].v, 7200);
+  assert.equal(wsZero['J12'].f, 'SUM(J9:J11)');
+  assert.equal(wsZero['J12'].v, 21700);
+  assert.equal(wsZero['J13'].v, 21700);
+  assert.equal(wsZero['L13'].v, 'EXACT MATCH (Gap = 0)');
 
   // CRITICAL: both WITHOUT CODE rows link to DISTINCT Main Sheet rows (no VLOOKUP collision!)
   const alphaSrc = Number(/!C(\d+)$/.exec(wsZero['C2'].f)[1]);
@@ -383,7 +396,7 @@ test('Age Problem Sheet and No Code & Zero Net sheet link live to Main Sheet wit
   assert.equal(wsZero['I6'].f, 'SUM(I2:I5)');
   assert.equal(wsZero['I6'].v, 1800 + 4200 + 1200 + 0);
   assert.equal(wsZero['A2'].f, 'IF(C2="","",ROW()-1)');
-  assert.ok(!JSON.stringify(zeroRows).includes('AGE PROB'));
+  assert.ok(!JSON.stringify(zeroRows.slice(1, 5)).includes('AGE PROB'));
   assert.ok(!JSON.stringify(zeroRows).includes('#REF!'));
 });
 
@@ -407,7 +420,8 @@ test('Age Problem Sheet and No Code & Zero Net handle empty matches and Banner /
   assert.equal(wsAgeE['C2'].v, 'No age problem employees');
   assert.equal(wsZeroE['C2'].v, 'No uncoded or zero-net employees');
   assert.ok(!Object.values(wsAgeE).some(c => c && c.f && c.f.includes('SUM(')));
-  assert.ok(!Object.values(wsZeroE).some(c => c && c.f && c.f.includes('SUM(')));
+  assert.ok(!wsZeroE['L3'] || !wsZeroE['L3'].f || !wsZeroE['L3'].f.includes('SUM('), 'Empty data table must not emit broken SUM range');
+  assert.equal(wsZeroE['L10'].v, 'EXACT MATCH (Gap = 0)');
 
   // Banner + COMPACT_25 mode with an age problem row -> dynamic header shifts & col mapping
   const withAge = cleanOnroll.concat([{
