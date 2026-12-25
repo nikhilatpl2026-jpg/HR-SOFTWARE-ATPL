@@ -266,3 +266,169 @@ test('Dugar Ji Sheet handles real Nov-26 sample CSV fixture end-to-end', () => {
   const allVals = Object.keys(wsDug).filter(k => !k.startsWith('!')).map(k => wsDug[k] && wsDug[k].v);
   assert.ok(!allVals.some(v => String(v).includes('#REF!')));
 });
+
+test('Age Problem Sheet and No Code & Zero Net sheet link live to Main Sheet without duplicate ID clashes', () => {
+  const rows = [
+    {
+      empId: '00135', name: 'ONROLL WORKER', father: 'SOHAN LAL', dob: '10-05-1985',
+      pfNo: '100330064649', esiNo: '2706516566', gender: 'MALE',
+      category: 'STAFF NAME', basic: 20000, gross: 27000,
+      monthDays: 30, absent: 2, paidDays: 28, earnBasic: 18667, grossEarned: 25200,
+      totalGross: 27000, manualAmount: 27000, diffAmount: 0,
+      pfEmployee: 2240, esiEmployee: 0, advance: 0, totalDeduction: 2240, netPayable: 24760,
+      remarks: 'onroll'
+    },
+    {
+      empId: '20001', name: 'AGE PROB ONE', father: 'FATHER A', dob: '01-01-1960',
+      pfNo: 'NA', esiNo: 'NA', gender: 'MALE',
+      category: 'CARD NO 01', basic: 15000, gross: 18000,
+      monthDays: 30, absent: 10, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 9500, diffAmount: 9500,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      ageProblem: true, remarks: 'age problem'
+    },
+    {
+      empId: '20002', name: 'AGE PROB TWO', father: 'FATHER B', dob: '05-05-1962',
+      pfNo: '100999888777', esiNo: 'NA', gender: 'MALE',
+      category: 'GUARD', basic: 14000, gross: 16000,
+      monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 5000, diffAmount: 5000,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      ageStatus: 'AGE_PROBLEM', remarks: 'off roll'
+    },
+    {
+      empId: 'WITHOUT CODE', name: 'UNCODED ALPHA', father: '', dob: '',
+      pfNo: 'NA', esiNo: 'NA', gender: 'MALE',
+      category: 'CARD NO.3', basic: 12000, gross: 15000,
+      monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 1800, diffAmount: 1800,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      isUncoded: true, remarks: 'off roll'
+    },
+    {
+      empId: 'WITHOUT CODE', name: 'UNCODED BETA', father: '', dob: '',
+      pfNo: 'NA', esiNo: 'NA', gender: 'FEMALE',
+      category: 'CARD NO.6', basic: 12000, gross: 15000,
+      monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 4200, diffAmount: 4200,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      isUncoded: true, remarks: 'off roll'
+    },
+    {
+      empId: '30001', name: 'SMALL AMOUNT WORKER', father: 'FATHER C', dob: '01-01-1995',
+      pfNo: 'NA', esiNo: 'NA', gender: 'MALE',
+      category: 'DYING', basic: 14000, gross: 16000,
+      monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 1200, diffAmount: 1200,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      remarks: 'off roll'
+    },
+    {
+      empId: '30002', name: 'ZERO NET ONROLL', father: 'FATHER D', dob: '01-01-1990',
+      pfNo: '100111222333', esiNo: 'NA', gender: 'MALE',
+      category: 'FELTING', basic: 15000, gross: 18000,
+      monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+      totalGross: 0, manualAmount: 0, diffAmount: 0,
+      pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+      remarks: 'onroll'
+    }
+  ];
+
+  const wb = studio.buildComplianceWorkbook(XLSX, rows, { month: '2026-11', monthDays: 30, smartOffRollBelow: 3500 }, { mamFile: 'NOV_MAM.csv' });
+  assert.equal(wb.SheetNames[0], 'Main Sheet');
+  assert.equal(wb.SheetNames[1], 'Dugar Ji Sheet');
+  assert.equal(wb.SheetNames[2], 'Age Problem Sheet');
+  assert.equal(wb.SheetNames[3], 'No Code & Zero Net');
+
+  // Round-trip through full OOXML styling
+  const bytes = studio.styleComplianceWorkbookBytes(XLSX, wb);
+  const parsed = XLSX.read(bytes, { type: 'array', cellStyles: true });
+  const wsMain = parsed.Sheets['Main Sheet'];
+  const wsAge = parsed.Sheets['Age Problem Sheet'];
+  const wsZero = parsed.Sheets['No Code & Zero Net'];
+
+  // Verify Age Problem Sheet contains ONLY the 2 age problem workers + Total row
+  const ageRows = XLSX.utils.sheet_to_json(wsAge, { header: 1 });
+  assert.equal(ageRows.length, 4, 'Header + 2 age problem rows + TOTAL row');
+  assert.equal(wsAge['B2'].v, '20001');
+  assert.equal(wsAge['B3'].v, '20002');
+  assert.equal(wsAge['A2'].f, 'IF(C2="","",ROW()-1)');
+  assert.equal(wsAge['A3'].f, 'IF(C3="","",ROW()-1)');
+  assert.equal(wsAge['K4'].f, 'SUM(K2:K3)');
+  assert.equal(wsAge['K4'].v, 14500);
+
+  // Verify Age Problem cells point directly to the exact matching row in Main Sheet
+  const ageSrcRow1 = Number(/!B(\d+)$/.exec(wsAge['B2'].f)[1]);
+  assert.equal(wsMain['C' + ageSrcRow1].v, 'AGE PROB ONE');
+  assert.equal(wsAge['C2'].f, `'Main Sheet'!C${ageSrcRow1}`);
+  assert.equal(wsAge['E2'].f, `'Main Sheet'!E${ageSrcRow1}`);
+  assert.equal(wsAge['N2'].f, `'Main Sheet'!AI${ageSrcRow1}`);
+
+  // Verify No Code & Zero Net sheet contains all 4 non-age exceptions, ZERO duplication of age problem rows
+  const zeroRows = XLSX.utils.sheet_to_json(wsZero, { header: 1 });
+  assert.equal(zeroRows.length, 6, 'Header + 4 exception rows + TOTAL row');
+  const zeroNames = zeroRows.slice(1, 5).map(r => r[2]);
+  assert.deepEqual(zeroNames, ['UNCODED ALPHA', 'UNCODED BETA', 'SMALL AMOUNT WORKER', 'ZERO NET ONROLL']);
+  const zeroReasons = zeroRows.slice(1, 5).map(r => r[13]);
+  assert.deepEqual(zeroReasons, ['NO CODE + SMALL AMOUNT', 'NO CODE', 'SMALL AMOUNT (OFF ROLL)', 'ZERO NET PAYABLE']);
+
+  // CRITICAL: both WITHOUT CODE rows link to DISTINCT Main Sheet rows (no VLOOKUP collision!)
+  const alphaSrc = Number(/!C(\d+)$/.exec(wsZero['C2'].f)[1]);
+  const betaSrc = Number(/!C(\d+)$/.exec(wsZero['C3'].f)[1]);
+  assert.notEqual(alphaSrc, betaSrc, 'Each WITHOUT CODE row must reference its own distinct Main Sheet row');
+  assert.equal(wsMain['C' + alphaSrc].v, 'UNCODED ALPHA');
+  assert.equal(wsMain['C' + betaSrc].v, 'UNCODED BETA');
+  assert.equal(wsZero['I2'].v, 1800);
+  assert.equal(wsZero['I3'].v, 4200);
+  assert.equal(wsZero['I6'].f, 'SUM(I2:I5)');
+  assert.equal(wsZero['I6'].v, 1800 + 4200 + 1200 + 0);
+  assert.equal(wsZero['A2'].f, 'IF(C2="","",ROW()-1)');
+  assert.ok(!JSON.stringify(zeroRows).includes('AGE PROB'));
+  assert.ok(!JSON.stringify(zeroRows).includes('#REF!'));
+});
+
+test('Age Problem Sheet and No Code & Zero Net handle empty matches and Banner / COMPACT_25 modes', () => {
+  const cleanOnroll = [
+    {
+      empId: '00135', name: 'ALL GOOD', father: 'SOHAN LAL',
+      pfNo: '100330064649', esiNo: 'NA', gender: 'MALE',
+      category: 'STAFF NAME', basic: 20000, gross: 27000,
+      monthDays: 30, absent: 0, paidDays: 30, earnBasic: 20000, grossEarned: 27000,
+      totalGross: 27000, manualAmount: 27000, diffAmount: 0,
+      pfEmployee: 2400, esiEmployee: 0, advance: 0, totalDeduction: 2400, netPayable: 24600,
+      remarks: 'onroll'
+    }
+  ];
+
+  // Empty matches -> clean info row, no broken SUM range
+  const wbEmpty = studio.buildComplianceWorkbook(XLSX, cleanOnroll, { month: '2026-11', monthDays: 30 });
+  const wsAgeE = wbEmpty.Sheets['Age Problem Sheet'];
+  const wsZeroE = wbEmpty.Sheets['No Code & Zero Net'];
+  assert.equal(wsAgeE['C2'].v, 'No age problem employees');
+  assert.equal(wsZeroE['C2'].v, 'No uncoded or zero-net employees');
+  assert.ok(!Object.values(wsAgeE).some(c => c && c.f && c.f.includes('SUM(')));
+  assert.ok(!Object.values(wsZeroE).some(c => c && c.f && c.f.includes('SUM(')));
+
+  // Banner + COMPACT_25 mode with an age problem row -> dynamic header shifts & col mapping
+  const withAge = cleanOnroll.concat([{
+    empId: '20009', name: 'COMPACT AGE', father: 'F',
+    pfNo: 'NA', esiNo: 'NA', gender: 'MALE',
+    category: 'DYING', basic: 15000, gross: 15000,
+    monthDays: 30, absent: 30, paidDays: 0, earnBasic: 0, grossEarned: 0,
+    totalGross: 0, manualAmount: 3000, diffAmount: 3000,
+    pfEmployee: 0, esiEmployee: 0, advance: 0, totalDeduction: 0, netPayable: 0,
+    remarks: 'age problem'
+  }]);
+  const wbComp = studio.buildComplianceWorkbook(XLSX, withAge, { month: '2026-11', monthDays: 30 }, {
+    exportOptions: { includeBanner: true, includeFormulas: true, template: 'COMPACT_25' }
+  });
+  const wsMainC = wbComp.Sheets['Main Sheet'];
+  const wsAgeC = wbComp.Sheets['Age Problem Sheet'];
+  const srcRow = Number(/!B(\d+)$/.exec(wsAgeC['B2'].f)[1]);
+  assert.equal(srcRow, 5, 'Banner mode puts header on row 3, onroll row 4, red age problem row 5');
+  assert.equal(wsMainC['C5'].v, 'COMPACT AGE');
+  assert.equal(wsAgeC['E2'].v, '', 'COMPACT_25 has no D.O.B column, stays blank without broken formula');
+  assert.equal(wsAgeC['E2'].f, undefined);
+  assert.equal(wsAgeC['N2'].f, `'Main Sheet'!X5`, 'COMPACT_25 Net Payable lives in column X');
+});
+

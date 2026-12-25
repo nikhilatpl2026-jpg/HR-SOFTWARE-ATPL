@@ -2017,6 +2017,8 @@
       sheets: {
         main: true,
         dugarJi: true,
+        ageProblem: true,
+        noCodeZeroNet: true,
         categorySummary: true,
         categoryTabs: true,
         bankNeft: true,
@@ -2030,6 +2032,8 @@
     exp.sheets = Object.assign({
       main: true,
       dugarJi: true,
+      ageProblem: true,
+      noCodeZeroNet: true,
       categorySummary: true,
       categoryTabs: true,
       bankNeft: true,
@@ -2341,6 +2345,248 @@
       };
     }
 
+    // Shared helpers for live direct-row-linked exception sheets (avoids VLOOKUP collision on duplicate "WITHOUT CODE" IDs)
+    const isAgeProbRow = r => Boolean(r && (r.ageProblem || normalizeAgeStatus(r.ageStatus || r.age_status) === 'AGE_PROBLEM' || norm(r.remarks) === 'age problem'));
+    const isUncodedRow = r => Boolean(r && (r.isUncoded || text(r.empId) === 'WITHOUT CODE' || isUncodedOrTempCode(r.empId)));
+    const mainColLetter = hdrText => {
+      const idx = mainHdrsRef.indexOf(hdrText);
+      return idx >= 0 ? colIdxToLetters(idx) : '';
+    };
+    const excRefSheet = mainSheetName ? `'${mainSheetName.replace(/'/g, "''")}'` : '';
+    const excUseFormulas = sWithFormulaFlag.includeFormulas !== false;
+    const excCanLink = !!(excUseFormulas && mainSheetName && list.length > 0);
+    const listWithSrc = list.map((r, idx) => ({ r, srcRow: hdrRow1 + 1 + idx }));
+
+    // 1c. Age Problem Sheet (dedicated list, live-linked to Main Sheet)
+    if (exp.sheets.ageProblem !== false) {
+      const ageEntries = listWithSrc.filter(item => isAgeProbRow(item.r));
+      const ageHdrs = [
+        'S.No.', 'Employee ID', 'Name of employee', 'Fathers Name', 'D.O.B',
+        'PF NO', 'ESI NO', 'Category', 'Paid Days', 'Total Gross salary',
+        'Manual Amount', 'Diff. Amount', 'Total Deduction', 'Net Payable', 'Remarks'
+      ];
+      const ageAoa = [ageHdrs];
+      ageEntries.forEach(({ r }, i) => {
+        ageAoa.push([
+          i + 1,
+          text(r.empId),
+          text(r.name),
+          text(r.father),
+          text(r.dob),
+          text(r.pfNo) || 'NA',
+          text(r.esiNo) || 'NA',
+          text(r.category),
+          Number(r.paidDays) || 0,
+          Number(r.totalGross) || 0,
+          Number(r.manualAmount) || 0,
+          Number(r.diffAmount) || 0,
+          Number(r.totalDeduction) || 0,
+          Number(r.netPayable) || 0,
+          text(r.remarks) || 'age problem'
+        ]);
+      });
+      if (!ageEntries.length) {
+        ageAoa.push(['—', '—', 'No age problem employees', '', '', '', '', '', 0, 0, 0, 0, 0, 0, '—']);
+      }
+      const ageRowsOnly = ageEntries.map(x => x.r);
+      const ageTot = computeTotals(ageRowsOnly);
+      ageAoa.push([
+        '', 'TOTAL', `${ageEntries.length} Age Problem`, '', '', '', '', '',
+        ageTot.paidDays, ageTot.totalGross, ageTot.manualAmount, ageTot.diffAmount,
+        ageTot.totalDeduction, ageTot.netPayable, ''
+      ]);
+
+      const wsAge = XLSX.utils.aoa_to_sheet(ageAoa);
+      const ageLinks = [
+        ['B', 'Employee ID', 's', '@', r => text(r.empId)],
+        ['C', 'Name of employee', 's', null, r => text(r.name)],
+        ['D', 'Fathers Name', 's', null, r => text(r.father)],
+        ['E', 'D.O.B', 's', '@', r => text(r.dob)],
+        ['F', 'PF NO', 's', '@', r => text(r.pfNo) || 'NA'],
+        ['G', 'ESI NO', 's', '@', r => text(r.esiNo) || 'NA'],
+        ['H', 'Category', 's', null, r => text(r.category)],
+        ['I', 'Paid Days', 'n', '#,##0', r => Number(r.paidDays) || 0],
+        ['J', 'Total Gross salary', 'n', '#,##0', r => Number(r.totalGross) || 0],
+        ['K', 'Manual Amount', 'n', '#,##0', r => Number(r.manualAmount) || 0],
+        ['L', 'Diff. Amount', 'n', '#,##0', r => Number(r.diffAmount) || 0],
+        ['M', 'Total Deduction', 'n', '#,##0', r => Number(r.totalDeduction) || 0],
+        ['N', 'Net Payable', 'n', '#,##0', r => Number(r.netPayable) || 0],
+        ['O', 'Remarks', 's', null, r => text(r.remarks) || 'age problem']
+      ];
+      ageEntries.forEach(({ r, srcRow }, i) => {
+        const xlRow = 2 + i;
+        if (excUseFormulas) {
+          wsAge['A' + xlRow] = { t: 'n', f: `IF(C${xlRow}="","",ROW()-1)`, v: i + 1, z: '#,##0' };
+        }
+        ageLinks.forEach(([dstCol, srcHdr, type, fmt, getter]) => {
+          const srcCol = mainColLetter(srcHdr);
+          const val = getter(r);
+          if (excCanLink && srcCol) {
+            const cell = { t: type, f: `${excRefSheet}!${srcCol}${srcRow}`, v: val };
+            if (fmt) cell.z = fmt;
+            wsAge[dstCol + xlRow] = cell;
+          } else if (wsAge[dstCol + xlRow] && fmt) {
+            wsAge[dstCol + xlRow].z = fmt;
+          }
+        });
+      });
+      if (ageEntries.length > 0) {
+        const lastAgeRow = 1 + ageEntries.length;
+        const totAgeRow = lastAgeRow + 1;
+        const ageSumMap = {
+          I: ageTot.paidDays, J: ageTot.totalGross, K: ageTot.manualAmount,
+          L: ageTot.diffAmount, M: ageTot.totalDeduction, N: ageTot.netPayable
+        };
+        Object.keys(ageSumMap).forEach(colL => {
+          wsAge[colL + totAgeRow] = excUseFormulas
+            ? { t: 'n', f: `SUM(${colL}2:${colL}${lastAgeRow})`, v: ageSumMap[colL], z: '#,##0' }
+            : { t: 'n', v: ageSumMap[colL], z: '#,##0' };
+        });
+        wsAge['!autofilter'] = { ref: `A1:O${lastAgeRow}` };
+      }
+      wsAge['!cols'] = autoFitColsFromAoa(ageAoa, 10, 28);
+      wsAge['!cols'][0] = { wch: 7 };
+      wsAge['!cols'][2] = { wch: Math.max(24, (wsAge['!cols'][2] && wsAge['!cols'][2].wch) || 24) };
+      wsAge['!rows'] = [{ hpt: 30 }].concat(ageAoa.slice(1, -1).map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
+      const ageName = safeSheetName('Age Problem Sheet', used);
+      XLSX.utils.book_append_sheet(wb, wsAge, ageName);
+      metaMap[ageName] = {
+        type: 'AGE_PROBLEM',
+        hasHeader: true,
+        headerRow1: 1,
+        hasTotalRow: true,
+        freezeCols: 3,
+        numCols: [8, 9, 10, 11, 12, 13],
+        dedCols: [12],
+        netCols: [13],
+        alertRows: ageEntries.map((_, i) => 2 + i)
+      };
+    }
+
+    // 1d. No Code & Zero Net Sheet (WITHOUT CODE + small left amounts / off roll + zero Net Payable, excluding Age Problem)
+    if (exp.sheets.noCodeZeroNet !== false) {
+      const smallCutoff = Number(s.smartOffRollBelow) || 3500;
+      const classifyZeroEntry = r => {
+        const uncoded = isUncodedRow(r);
+        const man = Number(r.manualAmount) || 0;
+        const paid = Number(r.paidDays) || 0;
+        const net = Number(r.netPayable) || 0;
+        const isSmall = man > 0 && man < smallCutoff && paid <= 0;
+        if (uncoded && isSmall) return 'NO CODE + SMALL AMOUNT';
+        if (uncoded) return 'NO CODE';
+        if (isSmall) return 'SMALL AMOUNT (OFF ROLL)';
+        if (isOffRollRemark(r.remarks)) return 'OFF ROLL (ZERO NET)';
+        if (net <= 0) return 'ZERO NET PAYABLE';
+        return 'REVIEW';
+      };
+      const zeroEntries = listWithSrc.filter(({ r }) => {
+        if (isAgeProbRow(r)) return false;
+        const uncoded = isUncodedRow(r);
+        const zeroNet = (Number(r.netPayable) || 0) <= 0;
+        const offRoll = isOffRollRemark(r.remarks);
+        return uncoded || zeroNet || offRoll;
+      });
+      const zeroHdrs = [
+        'S.No.', 'Employee ID', 'Name of employee', 'Fathers Name', 'Category',
+        'Month Of Days', 'Paid Days', 'Total Gross salary', 'Manual Amount',
+        'Diff. Amount', 'Total Deduction', 'Net Payable', 'Remarks', 'Reason / Type'
+      ];
+      const zeroAoa = [zeroHdrs];
+      zeroEntries.forEach(({ r }, i) => {
+        zeroAoa.push([
+          i + 1,
+          text(r.empId),
+          text(r.name),
+          text(r.father),
+          text(r.category),
+          Number(r.monthDays) || s.monthDays,
+          Number(r.paidDays) || 0,
+          Number(r.totalGross) || 0,
+          Number(r.manualAmount) || 0,
+          Number(r.diffAmount) || 0,
+          Number(r.totalDeduction) || 0,
+          Number(r.netPayable) || 0,
+          text(r.remarks) || 'off roll',
+          classifyZeroEntry(r)
+        ]);
+      });
+      if (!zeroEntries.length) {
+        zeroAoa.push(['—', '—', 'No uncoded or zero-net employees', '', '', 0, 0, 0, 0, 0, 0, 0, '—', '—']);
+      }
+      const zeroRowsOnly = zeroEntries.map(x => x.r);
+      const zeroTot = computeTotals(zeroRowsOnly);
+      zeroAoa.push([
+        '', 'TOTAL', `${zeroEntries.length} Employees`, '', '',
+        '', zeroTot.paidDays, zeroTot.totalGross, zeroTot.manualAmount,
+        zeroTot.diffAmount, zeroTot.totalDeduction, zeroTot.netPayable, '', ''
+      ]);
+
+      const wsZero = XLSX.utils.aoa_to_sheet(zeroAoa);
+      const zeroLinks = [
+        ['B', 'Employee ID', 's', '@', r => text(r.empId)],
+        ['C', 'Name of employee', 's', null, r => text(r.name)],
+        ['D', 'Fathers Name', 's', null, r => text(r.father)],
+        ['E', 'Category', 's', null, r => text(r.category)],
+        ['F', 'Month Of Days', 'n', '#,##0', r => Number(r.monthDays) || s.monthDays],
+        ['G', 'Paid Days', 'n', '#,##0', r => Number(r.paidDays) || 0],
+        ['H', 'Total Gross salary', 'n', '#,##0', r => Number(r.totalGross) || 0],
+        ['I', 'Manual Amount', 'n', '#,##0', r => Number(r.manualAmount) || 0],
+        ['J', 'Diff. Amount', 'n', '#,##0', r => Number(r.diffAmount) || 0],
+        ['K', 'Total Deduction', 'n', '#,##0', r => Number(r.totalDeduction) || 0],
+        ['L', 'Net Payable', 'n', '#,##0', r => Number(r.netPayable) || 0],
+        ['M', 'Remarks', 's', null, r => text(r.remarks) || 'off roll']
+      ];
+      zeroEntries.forEach(({ r, srcRow }, i) => {
+        const xlRow = 2 + i;
+        if (excUseFormulas) {
+          wsZero['A' + xlRow] = { t: 'n', f: `IF(C${xlRow}="","",ROW()-1)`, v: i + 1, z: '#,##0' };
+        }
+        zeroLinks.forEach(([dstCol, srcHdr, type, fmt, getter]) => {
+          const srcCol = mainColLetter(srcHdr);
+          const val = getter(r);
+          if (excCanLink && srcCol) {
+            const cell = { t: type, f: `${excRefSheet}!${srcCol}${srcRow}`, v: val };
+            if (fmt) cell.z = fmt;
+            wsZero[dstCol + xlRow] = cell;
+          } else if (wsZero[dstCol + xlRow] && fmt) {
+            wsZero[dstCol + xlRow].z = fmt;
+          }
+        });
+      });
+      if (zeroEntries.length > 0) {
+        const lastZeroRow = 1 + zeroEntries.length;
+        const totZeroRow = lastZeroRow + 1;
+        const zeroSumMap = {
+          G: zeroTot.paidDays, H: zeroTot.totalGross, I: zeroTot.manualAmount,
+          J: zeroTot.diffAmount, K: zeroTot.totalDeduction, L: zeroTot.netPayable
+        };
+        Object.keys(zeroSumMap).forEach(colL => {
+          wsZero[colL + totZeroRow] = excUseFormulas
+            ? { t: 'n', f: `SUM(${colL}2:${colL}${lastZeroRow})`, v: zeroSumMap[colL], z: '#,##0' }
+            : { t: 'n', v: zeroSumMap[colL], z: '#,##0' };
+        });
+        wsZero['!autofilter'] = { ref: `A1:N${lastZeroRow}` };
+      }
+      wsZero['!cols'] = autoFitColsFromAoa(zeroAoa, 10, 30);
+      wsZero['!cols'][0] = { wch: 7 };
+      wsZero['!cols'][2] = { wch: Math.max(24, (wsZero['!cols'][2] && wsZero['!cols'][2].wch) || 24) };
+      wsZero['!cols'][13] = { wch: Math.max(22, (wsZero['!cols'][13] && wsZero['!cols'][13].wch) || 22) };
+      wsZero['!rows'] = [{ hpt: 30 }].concat(zeroAoa.slice(1, -1).map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
+      const zeroName = safeSheetName('No Code & Zero Net', used);
+      XLSX.utils.book_append_sheet(wb, wsZero, zeroName);
+      metaMap[zeroName] = {
+        type: 'NO_CODE_ZERO_NET',
+        hasHeader: true,
+        headerRow1: 1,
+        hasTotalRow: true,
+        freezeCols: 3,
+        numCols: [5, 6, 7, 8, 9, 10, 11],
+        dedCols: [10],
+        netCols: [11],
+        alertRows: zeroEntries.map((_, i) => 2 + i)
+      };
+    }
+
     // 2. Category Summary
     const catGroups = {};
     list.forEach(r => {
@@ -2641,7 +2887,9 @@
         ['PF@12% & PF@13% Formula', `Employee ${(s.pfRate * 100).toFixed(2)}% / Employer ${(s.pfEmployerRate * 100).toFixed(2)}% on Earn Basic (or Cap ₹15k) when PF NO valid & Paid Days > 0`],
         ['ESIC@0.75% & ESI@3.25% Formula', `Employee ${(s.esiRate * 100).toFixed(2)}% / Employer ${(s.esiEmployerRate * 100).toFixed(2)}% on Earn Basic when ESI NO valid & Paid Days > 0`],
         ['Net Payable Formula', 'MAX(0, Total Gross - (PF@12% + ESIC@0.75% + Advance Deduction))'],
-        ['Dugar Ji Sheet (Live Link)', 'Uses dynamic VLOOKUP($B{r}, Main Sheet, col, FALSE) formulas + IF(B="","",ROW()-2) S.No. so editing Main Sheet auto-updates Dugar Ji Sheet with zero #REF!']
+        ['Dugar Ji Sheet (Live Link)', 'Uses dynamic VLOOKUP($B{r}, Main Sheet, col, FALSE) formulas + IF(B="","",ROW()-2) S.No. so editing Main Sheet auto-updates Dugar Ji Sheet with zero #REF!'],
+        ['Age Problem Sheet (Live Link)', 'Dedicated list of age problem employees using direct Main Sheet row links (zero #REF! S.No.) so Main Sheet edits reflect immediately.'],
+        ['No Code & Zero Net (Live Link)', 'Dedicated list of WITHOUT CODE, small left amount (off roll), and Net Payable = 0 employees using direct Main Sheet row links (avoids duplicate WITHOUT CODE lookup clashes).']
       ];
       const wsNotes = XLSX.utils.aoa_to_sheet(notesAoa);
       wsNotes['!cols'] = [{ wch: 36 }, { wch: 76 }];
@@ -2938,6 +3186,8 @@
     sheets: {
       main: true,
       dugarJi: true,
+      ageProblem: true,
+      noCodeZeroNet: true,
       categorySummary: true,
       categoryTabs: true,
       bankNeft: true,
@@ -4518,9 +4768,9 @@
       return;
     }
     if (presetMode === 'BANK_ONLY') {
-      opts.sheets = { main: false, dugarJi: false, categorySummary: false, categoryTabs: false, bankNeft: true, statutory: false, diffVariance: false, master: false, lastMonthAudit: false, notes: false };
+      opts.sheets = { main: false, dugarJi: false, ageProblem: false, noCodeZeroNet: false, categorySummary: false, categoryTabs: false, bankNeft: true, statutory: false, diffVariance: false, master: false, lastMonthAudit: false, notes: false };
     } else if (presetMode === 'CHALLAN_ONLY') {
-      opts.sheets = { main: false, dugarJi: false, categorySummary: false, categoryTabs: false, bankNeft: false, statutory: true, diffVariance: false, master: false, lastMonthAudit: false, notes: true };
+      opts.sheets = { main: false, dugarJi: false, ageProblem: false, noCodeZeroNet: false, categorySummary: false, categoryTabs: false, bankNeft: false, statutory: true, diffVariance: false, master: false, lastMonthAudit: false, notes: true };
     }
     const targetRows = resolveRowsForExport(sh, opts.scope);
     if (!targetRows.length) {
@@ -6585,6 +6835,8 @@
                 <div class="mcs-exp-sheets">
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="main" checked><span>Main Compliance Sheet</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="dugarJi" checked><span>Dugar Ji Sheet (Live VLOOKUP)</span></label>
+                  <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="ageProblem" checked><span>Age Problem Sheet</span></label>
+                  <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="noCodeZeroNet" checked><span>No Code &amp; Zero Net Sheet</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="categorySummary" checked><span>Category Summary</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="categoryTabs" checked><span>Individual Category Tabs</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="bankNeft" checked><span>Bank NEFT Transfer</span></label>
