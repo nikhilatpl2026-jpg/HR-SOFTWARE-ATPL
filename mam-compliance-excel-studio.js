@@ -1946,6 +1946,65 @@
       .map(x => x.r);
   }
 
+  function mapDugarDepartment(r) {
+    const rawDept = text(r && r.department);
+    const rawCat = text(r && (r.category || r.cat2 || r.cat1));
+    const classify = s => {
+      const n = norm(s);
+      if (!n) return '';
+      if (/^(card|new card|booklay|condenc|kachi washing|prakash team|shorting|sm palledar|palledar|production)\b/.test(n)) return 'PRODUCTION';
+      if (/^(staff|name|office)\b/.test(n)) return 'STAFF';
+      if (/blending/.test(n)) return 'BLENDING';
+      if (/dying|dyeing/.test(n)) return 'DYING';
+      if (/^etp\b/.test(n)) return 'ETP AREA';
+      if (/felting/.test(n)) return 'FELTING';
+      if (/guard|security/.test(n)) return 'SECURITY';
+      if (/sweeper|house\s*keep|cleaning/.test(n)) return 'HOUSE-KEEPER';
+      if (/maint/.test(n)) return 'MAINTANCE';
+      if (/packing/.test(n)) return 'PACKING';
+      if (/washing/.test(n)) return 'WASHING';
+      if (/const/.test(n)) return 'CONSTURCTION';
+      return '';
+    };
+    const fromDept = classify(rawDept);
+    if (fromDept) return fromDept;
+    if (rawDept && !/^(card|new card|staff name|name)\b/i.test(rawDept) && rawDept.toUpperCase() !== 'OTHER') {
+      return rawDept.toUpperCase();
+    }
+    const fromCat = classify(rawCat);
+    if (fromCat) return fromCat;
+    return rawCat ? rawCat.toUpperCase() : 'OTHER';
+  }
+
+  function mapDugarSkillCategory(r, dugarDept) {
+    const explicit = text(r && (r.skillCategory || r.skill));
+    if (explicit) {
+      const en = norm(explicit);
+      if (/unskill|unskil/.test(en)) return 'UNSKILED';
+      if (/semi/.test(en)) return 'SEMI-SKILED';
+      if (/staff/.test(en)) return 'STAFF';
+      if (/skill|skil/.test(en)) return 'SKILED';
+      return explicit.toUpperCase();
+    }
+    const desig = norm(r && r.designation);
+    if (desig) {
+      if (/(staff|manager|supervisor|incharge|engineer|account|executive|officer|clerk|hr\b|master|admin)/.test(desig)) return 'STAFF';
+      if (/(semi)/.test(desig)) return 'SEMI-SKILED';
+      if (/(helper|sweeper|peon|loader|unskill|cleaner|palledar)/.test(desig)) return 'UNSKILED';
+      if (/(operator|fitter|electrician|driver|technician|welder|mechanic|guard|skill)/.test(desig)) return 'SKILED';
+    }
+    const gross = Number(r && r.gross) || 0;
+    if (dugarDept === 'STAFF') {
+      if (gross > 0 && gross <= 16000) return 'UNSKILED';
+      if (gross > 0 && gross <= 22000) return 'SEMI-SKILED';
+      return 'STAFF';
+    }
+    if (dugarDept === 'HOUSE-KEEPER') return 'SEMI-SKILED';
+    if (gross > 0 && gross <= 16000) return 'UNSKILED';
+    if (gross > 0 && gross <= 23000) return 'SEMI-SKILED';
+    return 'SKILED';
+  }
+
   function buildComplianceWorkbook(XLSX, rows, settings, meta) {
     const s = settingsOf(settings);
     const m = meta || {};
@@ -1957,6 +2016,7 @@
       excludeHoldFromBank: true,
       sheets: {
         main: true,
+        dugarJi: true,
         categorySummary: true,
         categoryTabs: true,
         bankNeft: true,
@@ -1969,6 +2029,7 @@
     }, m.exportOptions || {});
     exp.sheets = Object.assign({
       main: true,
+      dugarJi: true,
       categorySummary: true,
       categoryTabs: true,
       bankNeft: true,
@@ -1987,6 +2048,8 @@
     const totals = computeTotals(list);
     const metaMap = wb.__atplMeta = {};
     const hdrRow1 = exp.includeBanner ? 3 : 1;
+    let mainSheetName = '';
+    const mainHdrsRef = (isCompact ? COMPACT_HEADERS : MAIN_HEADERS).slice();
 
     const appendMainLikeSheet = (sheetTitle, subRows, totalLabel) => {
       const subTotals = computeTotals(subRows);
@@ -2045,11 +2108,237 @@
         netCols: [34],
         alertRows: subRows.map((r, i) => isRedOffRollRow(r) ? (hdrRow1 + 1 + i) : -1).filter(n => n > 0)
       };
+      return tabName;
     };
 
     // 1. Main Sheet
     if (exp.sheets.main) {
-      appendMainLikeSheet('Main Sheet', list, 'GRAND TOTAL');
+      mainSheetName = appendMainLikeSheet('Main Sheet', list, 'GRAND TOTAL');
+    }
+
+    // 1b. Dugar Ji Sheet (live VLOOKUP linked to Main Sheet so edits auto-update)
+    if (exp.sheets.dugarJi !== false) {
+      const useFormulas = sWithFormulaFlag.includeFormulas !== false;
+      const dugarEntries = list
+        .map((r, idx) => ({ r, srcRow: hdrRow1 + 1 + idx }))
+        .filter(item => !isOffRollRemark(item.r.remarks));
+      const dugarRows = dugarEntries.map(x => x.r);
+      const bannerRow = [
+        'Empolyee Master', '', '', '', '', '', '', '', '',
+        'Attendance', '', '', '', '',
+        'Total Deduction', '', '', '',
+        'Bank Transfer Amount', ''
+      ];
+      const dugarHeaders = [
+        'S. No.', 'Emp. ID', 'Name of employee', 'Fathers Name', 'UAN NO', 'ESIC NO',
+        'Gender', 'Department', 'Category', 'Month Of Days', 'Absent', 'Paid Days',
+        'Gross Total Salary', 'Total Gross Earned Salary', 'PF @12%', 'ESIC @0.75%',
+        'Advance Deduction', 'Total Deduction', 'Net Payable', 'Transfer'
+      ];
+      const dugarAoa = [bannerRow, dugarHeaders];
+      const dugarDepts = [];
+      dugarEntries.forEach((item, idx) => {
+        const r = item.r;
+        const dept = mapDugarDepartment(r);
+        const skill = mapDugarSkillCategory(r, dept);
+        dugarDepts.push(dept);
+        const mDays = Number(r.monthDays) || s.monthDays;
+        const pfEmp = Number(r.pfEmployee) || 0;
+        const esiEmp = Number(r.esiEmployee) || 0;
+        const adv = Number(r.advance) || 0;
+        const totDed = round0(pfEmp + esiEmp + adv);
+        const net = Math.max(0, round0((Number(r.totalGross) || 0) - totDed));
+        dugarAoa.push([
+          idx + 1,
+          text(r.empId),
+          text(r.name),
+          text(r.father),
+          text(r.pfNo) || 'NA',
+          text(r.esiNo) || 'NA',
+          text(r.gender),
+          dept,
+          skill,
+          mDays,
+          Number(r.absent) || 0,
+          Number(r.paidDays) || 0,
+          Number(r.gross) || 0,
+          Number(r.totalGross) || 0,
+          pfEmp,
+          esiEmp,
+          adv,
+          totDed,
+          net,
+          'Bank'
+        ]);
+      });
+      const sumGrossTot = round0(dugarRows.reduce((a, b) => a + (Number(b.gross) || 0), 0));
+      const sumTotalGross = round0(dugarRows.reduce((a, b) => a + (Number(b.totalGross) || 0), 0));
+      const sumPfEmp = round0(dugarRows.reduce((a, b) => a + (Number(b.pfEmployee) || 0), 0));
+      const sumEsiEmp = round0(dugarRows.reduce((a, b) => a + (Number(b.esiEmployee) || 0), 0));
+      const sumAdv = round0(dugarRows.reduce((a, b) => a + (Number(b.advance) || 0), 0));
+      const sumDed = round0(sumPfEmp + sumEsiEmp + sumAdv);
+      const sumNet = round0(dugarRows.reduce((a, b) => {
+        const d = round0((Number(b.pfEmployee) || 0) + (Number(b.esiEmployee) || 0) + (Number(b.advance) || 0));
+        return a + Math.max(0, round0((Number(b.totalGross) || 0) - d));
+      }, 0));
+      dugarAoa.push([
+        'Grand Total', '', '', '', '', '', '', '', '',
+        '', '', '',
+        sumGrossTot, sumTotalGross, sumPfEmp, sumEsiEmp, sumAdv, sumDed, sumNet, ''
+      ]);
+
+      const wsDugar = XLSX.utils.aoa_to_sheet(dugarAoa);
+      wsDugar['!merges'] = [
+        { s: { r: 0, c: 0 }, e: { r: 0, c: 8 } },
+        { s: { r: 0, c: 9 }, e: { r: 0, c: 13 } },
+        { s: { r: 0, c: 14 }, e: { r: 0, c: 17 } },
+        { s: { r: 0, c: 18 }, e: { r: 0, c: 19 } }
+      ];
+
+      // Dynamic lookup coordinates computed from the actual primary sheet headers
+      const empIdColIdx = mainHdrsRef.indexOf('Employee ID');
+      const canLinkMain = !!(useFormulas && mainSheetName && list.length > 0 && empIdColIdx >= 0);
+      const empIdCol = empIdColIdx >= 0 ? colIdxToLetters(empIdColIdx) : 'B';
+      const lastMainCol = colIdxToLetters(mainHdrsRef.length - 1);
+      const pFirst = hdrRow1 + 1;
+      const pLast = hdrRow1 + list.length;
+      const refSheet = mainSheetName ? `'${mainSheetName.replace(/'/g, "''")}'` : '';
+      const vRange = canLinkMain ? `${refSheet}!$${empIdCol}$${pFirst}:$${lastMainCol}$${pLast}` : '';
+      const vIdx = headerText => {
+        const hIdx = mainHdrsRef.indexOf(headerText);
+        return hIdx >= empIdColIdx && hIdx >= 0 ? (hIdx - empIdColIdx + 1) : 0;
+      };
+      const escXlStr = v => String(v || '').replace(/"/g, '""');
+
+      const dFirst = 3;
+      const dLast = 2 + dugarEntries.length;
+      const dTotalRow = dLast + 1;
+
+      const idxName = vIdx('Name of employee');
+      const idxFather = vIdx('Fathers Name');
+      const idxPfNo = vIdx('PF NO');
+      const idxEsiNo = vIdx('ESI NO');
+      const idxGender = vIdx('Gender');
+      const idxDept = vIdx('Department');
+      const idxMonthDays = vIdx('Month Of Days');
+      const idxAbsent = vIdx('Absent');
+      const idxPaidDays = vIdx('Paid Days');
+      const idxGross = vIdx('Gross Total Salary');
+      const idxTotalGross = vIdx('Total Gross salary');
+      const idxPfEmp = vIdx('PF@12%');
+      const idxEsiEmp = vIdx('ESIC @0.75%');
+      const idxAdv = vIdx('Advance Deduction');
+
+      dugarEntries.forEach((item, i) => {
+        const xlRow = dFirst + i;
+        const r = item.r;
+        const srcRow = item.srcRow;
+        const deptFallback = dugarDepts[i];
+        const mDays = Number(r.monthDays) || s.monthDays;
+        const pfEmp = Number(r.pfEmployee) || 0;
+        const esiEmp = Number(r.esiEmployee) || 0;
+        const adv = Number(r.advance) || 0;
+        const totDed = round0(pfEmp + esiEmp + adv);
+        const net = Math.max(0, round0((Number(r.totalGross) || 0) - totDed));
+
+        if (useFormulas) {
+          wsDugar['A' + xlRow] = { t: 'n', f: `IF(B${xlRow}="","",ROW()-2)`, v: i + 1, z: '#,##0' };
+        }
+        if (canLinkMain) {
+          wsDugar['B' + xlRow] = { t: 's', f: `${refSheet}!${empIdCol}${srcRow}`, v: text(r.empId), z: '@' };
+          const setStrV = (colL, colOffset, cachedVal, fallbackStr) => {
+            if (colOffset > 0) {
+              const fb = escXlStr(fallbackStr || '');
+              wsDugar[colL + xlRow] = {
+                t: 's',
+                f: `IF(B${xlRow}="","",IFERROR(VLOOKUP($B${xlRow},${vRange},${colOffset},FALSE),"${fb}"))`,
+                v: text(cachedVal) || (fallbackStr || '')
+              };
+            }
+          };
+          const setNumV = (colL, colOffset, cachedVal, fallbackNum) => {
+            if (colOffset > 0) {
+              wsDugar[colL + xlRow] = {
+                t: 'n',
+                f: `IF(B${xlRow}="","",IFERROR(VLOOKUP($B${xlRow},${vRange},${colOffset},FALSE),${Number(fallbackNum) || 0}))`,
+                v: Number(cachedVal) || 0,
+                z: '#,##0'
+              };
+            }
+          };
+          setStrV('C', idxName, r.name, '');
+          setStrV('D', idxFather, r.father, '');
+          setStrV('E', idxPfNo, text(r.pfNo) || 'NA', 'NA');
+          setStrV('F', idxEsiNo, text(r.esiNo) || 'NA', 'NA');
+          setStrV('G', idxGender, r.gender, '');
+          if (idxDept > 0) {
+            const fbDept = escXlStr(deptFallback);
+            wsDugar['H' + xlRow] = {
+              t: 's',
+              f: `IF(B${xlRow}="","",IF(IFERROR(VLOOKUP($B${xlRow},${vRange},${idxDept},FALSE),"")="","${fbDept}",VLOOKUP($B${xlRow},${vRange},${idxDept},FALSE)))`,
+              v: text(r.department) || deptFallback
+            };
+          }
+          setNumV('J', idxMonthDays, mDays, mDays);
+          setNumV('K', idxAbsent, r.absent, 0);
+          setNumV('L', idxPaidDays, r.paidDays, 0);
+          setNumV('M', idxGross, r.gross, 0);
+          setNumV('N', idxTotalGross, r.totalGross, 0);
+          setNumV('O', idxPfEmp, pfEmp, 0);
+          setNumV('P', idxEsiEmp, esiEmp, 0);
+          setNumV('Q', idxAdv, adv, 0);
+        } else {
+          ['B', 'E', 'F'].forEach(colL => {
+            const cell = wsDugar[colL + xlRow];
+            if (cell) { cell.t = 's'; cell.z = '@'; }
+          });
+          ['J', 'K', 'L', 'M', 'N', 'O', 'P', 'Q'].forEach(colL => {
+            const cell = wsDugar[colL + xlRow];
+            if (cell && cell.t === 'n') cell.z = '#,##0';
+          });
+        }
+        ['B', 'E', 'F'].forEach(colL => {
+          const cell = wsDugar[colL + xlRow];
+          if (cell) { cell.t = 's'; cell.z = '@'; }
+        });
+        if (useFormulas) {
+          wsDugar['R' + xlRow] = { t: 'n', f: `IF(B${xlRow}="","",SUM(O${xlRow}:Q${xlRow}))`, v: totDed, z: '#,##0' };
+          wsDugar['S' + xlRow] = { t: 'n', f: `IF(B${xlRow}="","",MAX(0,N${xlRow}-R${xlRow}))`, v: net, z: '#,##0' };
+        }
+      });
+
+      if (dugarEntries.length > 0) {
+        const totMap = {
+          M: sumGrossTot, N: sumTotalGross, O: sumPfEmp,
+          P: sumEsiEmp, Q: sumAdv, R: sumDed, S: sumNet
+        };
+        Object.keys(totMap).forEach(colL => {
+          wsDugar[colL + dTotalRow] = useFormulas
+            ? { t: 'n', f: `SUM(${colL}${dFirst}:${colL}${dLast})`, v: totMap[colL], z: '#,##0' }
+            : { t: 'n', v: totMap[colL], z: '#,##0' };
+        });
+        wsDugar['!autofilter'] = { ref: `A2:T${dLast}` };
+      }
+
+      wsDugar['!cols'] = autoFitColsFromAoa(dugarAoa.slice(1), 10, 28);
+      wsDugar['!cols'][0] = { wch: 8 };
+      wsDugar['!cols'][2] = { wch: Math.max(24, (wsDugar['!cols'][2] && wsDugar['!cols'][2].wch) || 24) };
+      wsDugar['!cols'][19] = { wch: 11 };
+      wsDugar['!rows'] = [{ hpt: 22 }, { hpt: 30 }].concat(dugarEntries.map(() => ({ hpt: 20 }))).concat([{ hpt: 24 }]);
+
+      const dugarName = safeSheetName('Dugar Ji Sheet', used);
+      XLSX.utils.book_append_sheet(wb, wsDugar, dugarName);
+      metaMap[dugarName] = {
+        type: 'DUGAR_JI',
+        hasHeader: true,
+        headerRow1: 2,
+        hasTotalRow: true,
+        freezeCols: 3,
+        numCols: [9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+        dedCols: [14, 15, 16, 17],
+        netCols: [18],
+        alertRows: []
+      };
     }
 
     // 2. Category Summary
@@ -2351,7 +2640,8 @@
         ['Diff Amount Formula', s.clampNegativeDiff ? 'MAX(0, Manual Amount - Total Gross)' : 'Manual Amount - Total Gross'],
         ['PF@12% & PF@13% Formula', `Employee ${(s.pfRate * 100).toFixed(2)}% / Employer ${(s.pfEmployerRate * 100).toFixed(2)}% on Earn Basic (or Cap ₹15k) when PF NO valid & Paid Days > 0`],
         ['ESIC@0.75% & ESI@3.25% Formula', `Employee ${(s.esiRate * 100).toFixed(2)}% / Employer ${(s.esiEmployerRate * 100).toFixed(2)}% on Earn Basic when ESI NO valid & Paid Days > 0`],
-        ['Net Payable Formula', 'MAX(0, Total Gross - (PF@12% + ESIC@0.75% + Advance Deduction))']
+        ['Net Payable Formula', 'MAX(0, Total Gross - (PF@12% + ESIC@0.75% + Advance Deduction))'],
+        ['Dugar Ji Sheet (Live Link)', 'Uses dynamic VLOOKUP($B{r}, Main Sheet, col, FALSE) formulas + IF(B="","",ROW()-2) S.No. so editing Main Sheet auto-updates Dugar Ji Sheet with zero #REF!']
       ];
       const wsNotes = XLSX.utils.aoa_to_sheet(notesAoa);
       wsNotes['!cols'] = [{ wch: 36 }, { wch: 76 }];
@@ -2614,6 +2904,8 @@
     generateComplianceRows,
     computeTotals,
     buildComplianceWorkbook,
+    mapDugarDepartment,
+    mapDugarSkillCategory,
     styleComplianceWorkbookBytes
   };
 
@@ -2645,6 +2937,7 @@
     customFilename: '',
     sheets: {
       main: true,
+      dugarJi: true,
       categorySummary: true,
       categoryTabs: true,
       bankNeft: true,
@@ -4225,9 +4518,9 @@
       return;
     }
     if (presetMode === 'BANK_ONLY') {
-      opts.sheets = { main: false, categorySummary: false, categoryTabs: false, bankNeft: true, statutory: false, diffVariance: false, master: false, lastMonthAudit: false, notes: false };
+      opts.sheets = { main: false, dugarJi: false, categorySummary: false, categoryTabs: false, bankNeft: true, statutory: false, diffVariance: false, master: false, lastMonthAudit: false, notes: false };
     } else if (presetMode === 'CHALLAN_ONLY') {
-      opts.sheets = { main: false, categorySummary: false, categoryTabs: false, bankNeft: false, statutory: true, diffVariance: false, master: false, lastMonthAudit: false, notes: true };
+      opts.sheets = { main: false, dugarJi: false, categorySummary: false, categoryTabs: false, bankNeft: false, statutory: true, diffVariance: false, master: false, lastMonthAudit: false, notes: true };
     }
     const targetRows = resolveRowsForExport(sh, opts.scope);
     if (!targetRows.length) {
@@ -6291,6 +6584,7 @@
                 <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#475569;margin-bottom:7px">Worksheets to Include</div>
                 <div class="mcs-exp-sheets">
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="main" checked><span>Main Compliance Sheet</span></label>
+                  <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="dugarJi" checked><span>Dugar Ji Sheet (Live VLOOKUP)</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="categorySummary" checked><span>Category Summary</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="categoryTabs" checked><span>Individual Category Tabs</span></label>
                   <label class="mcs-exp-check"><input type="checkbox" data-exp-sheet="bankNeft" checked><span>Bank NEFT Transfer</span></label>
